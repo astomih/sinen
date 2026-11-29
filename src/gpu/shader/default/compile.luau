@@ -66,6 +66,11 @@ local sourceTasks: { SourceTask } = {
 		stage = sn.ShaderStage.Vertex,
 	},
 	{
+		src = "renderer_skinned.slang",
+		out = "renderer_skinned.vert",
+		stage = sn.ShaderStage.Vertex,
+	},
+	{
 		src = "renderer_pbr.slang",
 		out = "renderer_pbr.frag",
 		stage = sn.ShaderStage.Fragment,

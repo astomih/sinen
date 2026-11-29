@@ -13,6 +13,14 @@
 
 テクスチャは配布元の 1K マップをミップマップ付き KTX2 に変換したものです。HDRI は配布元の 1K EXR を収録しています。
 
+## Microsoft Rocketbox
+
+女性警備員モデル「Security Female 01」は Microsoft Rocketbox の素材です。Shapeweld が VRM 0.x に変換した版を使用し、ゲーム用に両腕を下ろした姿勢に変更しています。同梱ファイルは `assets/security_female_01.vrm` と [MIT ライセンス本文](assets/security_female_01_LICENSE.txt) です。Copyright (c) 2020 Microsoft. [原典](https://github.com/microsoft/Microsoft-Rocketbox)・[VRM 配布元](https://shapeweld.com/free-vrm-models/rocketbox-security-female-01)
+
+## Quaternius
+
+待機の `Idle_Loop` と歩行の `Walk_Formal_Loop` は Quaternius の Universal Animation Library (Standard) の素材です。警備員の骨格に合わせて変換し、移動量はゲーム側で制御しています。同梱ファイルは `assets/security_female_01_animations.glb` です。[配布元](https://quaternius.com/packs/universalanimationlibrary.html)・[CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/)
+
 ## FOUNDRY 用に制作した素材
 
 以下の素材にはリポジトリの [MIT ライセンス](../../LICENSE.md) が適用されます。

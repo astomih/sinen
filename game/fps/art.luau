@@ -94,6 +94,10 @@ function Art.actors(materials: Materials)
 	materials.hardware(drone)
 	materials.ivory(visor)
 	materials.amber(alertVisor)
+	local guard = sn.Model.new("assets/security_female_01.vrm", {
+		maxTextureSize = 1024,
+		animationPath = "assets/security_female_01_animations.glb",
+	})
 
 	local orb = sn.MeshBuilder.new()
 	orb:addSphere(1, 9, 14, color(0.1))
@@ -128,7 +132,10 @@ function Art.actors(materials: Materials)
 	materials.paint(emitter[2])
 	materials.cyan(emitter[3])
 
-	return { drone = drone, visor = visor, alertVisor = alertVisor, bolt = bolt, cell = cell, sparks = sparks, beam = beam, emitter = emitter }
+	return {
+		drone = drone, visor = visor, alertVisor = alertVisor, guard = guard,
+		bolt = bolt, cell = cell, sparks = sparks, beam = beam, emitter = emitter,
+	}
 end
 
 return Art

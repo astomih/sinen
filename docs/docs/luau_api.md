@@ -117,7 +117,22 @@ function fileDropped(file: sn.ExternalFile)
 end
 ```
 
-`ExternalFile` は `Texture.new`、`Model.new`、`Sound.new`、`Font.new` に直接渡せます。`read()` で読み取り専用の `Buffer` を取得することもできます。モデルは選択されていない隣接ファイルを読み込まないため、外部ファイルを参照する `.gltf` ではなく、自己完結した `.glb` または埋め込みデータを使用してください。
+`ExternalFile` は `Texture.new`、`Model.new`、`Sound.new`、`Font.new` に直接渡せます。`read()` で読み取り専用の `Buffer` を取得することもできます。外部モデルを読み込む場合は、参照データを同梱した `.glb` や `.vrm` を使用してください。
+
+`Model.new` はアセットパス、`ExternalFile`、`Buffer` から VRM 0.x / 1.0 を読み込めます。初期姿勢と埋め込みテクスチャを使い、glTF の PBR マテリアルで描画します。
+
+VRM に骨格アニメーションを適用するには、VRM と同じノード名とローカル座標系に変換したアニメーションを GLB として用意し、`animationPath` にアセットパスを指定します。読み込み完了後に `playAnimation` で名前付きクリップを先頭から再生し、`update` にデルタ秒を渡してループを進めます。指定した名前が見つからない場合、`playAnimation` は `false` を返します。
+
+```luau
+local model = sn.Model.new("avatar.vrm", { animationPath = "avatar_animations.glb" })
+local renderer = sn.PBRRenderer.new()
+-- ready() で呼び出す
+model:playAnimation("Idle_Loop")
+-- update() で呼び出す
+model:update(sn.Time.delta())
+-- 3D パス内で呼び出す
+renderer:drawModel(pass, model, transform)
+```
 
 ## レイトレーシング対応確認
 

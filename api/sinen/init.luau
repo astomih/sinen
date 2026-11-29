@@ -276,7 +276,13 @@ export type TextureKey = {
 	LightMap: number,
 }
 
-export type ModelLoadOptions = { maxTextureSize: number?, packedSpecular: boolean?, flipNormalY: boolean?, staticScene: boolean? }
+export type ModelLoadOptions = {
+	maxTextureSize: number?,
+	packedSpecular: boolean?,
+	flipNormalY: boolean?,
+	staticScene: boolean?,
+	animationPath: string?,
+}
 
 export type Model = {
 	new: (source: string | Buffer | ExternalFile, options: ModelLoadOptions?) -> Model,
@@ -289,6 +295,7 @@ export type Model = {
 	getAABB: (self: Model) -> AABB,
 	getBoneUniformBuffer: (self: Model) -> Buffer,
 	play: (self: Model, position: number) -> nil,
+	playAnimation: (self: Model, name: string) -> boolean,
 	update: (self: Model, delta: number) -> nil,
 	hasTexture: (self: Model, textureKey: number) -> boolean,
 	getTexture: (self: Model, textureKey: number) -> Texture,

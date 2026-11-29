@@ -13,10 +13,15 @@ local capacity = 18
 local reloadDuration = 1.05
 local eyeHeight = 1.64
 local droneRadius = 0.53
+local guardHeight = 1.74
+local guardChest = v3(0, 1.24, 0)
+local guardWalkSpeed = 1.45
 
-type Drone = {
+type Enemy = {
 	feet: sn.Vec3, center: sn.Vec3, transform: sn.Transform,
 	hp: number, cooldown: number, charge: number, phase: number, side: number,
+	isGuard: boolean,
+	guardWalking: boolean?,
 }
 type Effect = { transform: sn.Transform, velocity: sn.Vec3, life: number }
 type Pickup = { position: sn.Vec3, transform: sn.Transform }
@@ -35,12 +40,15 @@ local solids: { Art.Box } = {}
 local models: typeof(Art.actors(Art.materials()))
 local hud: typeof(Hud.new())
 local sounds: { [string]: sn.Sound } = {}
-local drones: { Drone } = {}
+local enemies: { Enemy } = {}
 local bolts: { Effect } = {}
 local sparks: { Effect } = {}
 local pickups: { Pickup } = {}
 local emitterPose = Art.transform(v3(0))
 local beamPose = Art.transform(v3(0))
+local guardAlertPose = Art.transform(v3(0), nil, v3(0.065))
+local guardOriginOffset = v3(0)
+local guardScale = v3(1)
 
 local state: State = "title"
 local wave, health, charge, reserve, score = 0, 100, capacity, 126, 0
@@ -61,7 +69,7 @@ local function changeState(nextState: State)
 end
 
 local function restart()
-	table.clear(drones)
+	table.clear(enemies)
 	table.clear(bolts)
 	table.clear(sparks)
 	table.clear(pickups)
@@ -142,17 +150,21 @@ end
 local function spawnWave()
 	wave += 1
 	for index = 1, waveSizes[wave] do
+		local isGuard = index == 1 and models.guard:isReady()
 		local dock = Arena.docks[(index + wave - 2) % #Arena.docks + 1]
 		local x = dock.x + (if index > #Arena.docks then 1.45 else 0)
-		local y = if index % 3 == 0 then 2.0 else 1.27
+		local y = if isGuard then dock.y elseif index % 3 == 0 then 2.0 else 1.27
 		local position = v3(x, y, dock.z)
 		-- Never open a new wave directly on top of the player.
 		if (position - eye):length() < 4.5 then
 			position = v3(x, y, if eye.z > 0 then -13.5 else 14.4)
 		end
-		local center = position + v3(0, 0.44, 0)
-		table.insert(drones, {
-			feet = position, center = center, transform = Art.transform(center),
+		local center = position + (if isGuard then guardChest else v3(0, 0.44, 0))
+		local pose = if isGuard then Art.transform(position + guardOriginOffset, v3(0, 180, 0), guardScale) else Art.transform(center)
+		if isGuard then models.guard:playAnimation("Idle_Loop") end
+		table.insert(enemies, {
+			feet = position, center = center, transform = pose, isGuard = isGuard,
+			guardWalking = if isGuard then false else nil,
 			hp = if wave == 3 and index % 2 == 0 then 3 else 2,
 			cooldown = 0.65 + index * 0.21, charge = 0, phase = index * 1.94,
 			side = if index % 2 == 0 then 1 else -1,
@@ -176,6 +188,16 @@ local function startReload()
 	end
 end
 
+local function enemyHitDistance(enemy: Enemy): number?
+	if not enemy.isGuard then
+		return Collision.sphereDistance(eye, forward, enemy.center, droneRadius)
+	end
+	local legs = Collision.sphereDistance(eye, forward, enemy.feet + v3(0, 0.43, 0), 0.35)
+	local body = Collision.sphereDistance(eye, forward, enemy.feet + v3(0, 0.97, 0), 0.35)
+	local head = Collision.sphereDistance(eye, forward, enemy.feet + v3(0, 1.51, 0), 0.24)
+	return math.min(legs or math.huge, body or math.huge, head or math.huge)
+end
+
 local function fire()
 	if cooldown > 0 or reload > 0 then return end
 	if charge == 0 then
@@ -189,8 +211,8 @@ local function fire()
 
 	local distance = Collision.wallDistance(solids, eye, forward, 46)
 	local target: number? = nil
-	for index, drone in drones do
-		local contact = Collision.sphereDistance(eye, forward, drone.center, droneRadius)
+	for index, enemy in enemies do
+		local contact = enemyHitDistance(enemy)
 		if contact and contact < distance then
 			target, distance = index, contact
 		end
@@ -209,19 +231,19 @@ local function fire()
 		beamPose.scale = v3(0)
 	end
 	if target then
-		local drone = drones[target]
-		drone.hp -= 1
+		local enemy = enemies[target]
+		enemy.hp -= 1
 		hit = 0.16
 		emitSparks(impact, 4)
-		if drone.hp == 0 then
+		if enemy.hp == 0 then
 			score += 100
-			emitSparks(drone.center, 10)
+			emitSparks(enemy.center, 10)
 			playCue("breakup")
 			if score % 300 == 0 then
-				local p = v3(drone.center.x, 0.54, drone.center.z)
+				local p = v3(enemy.center.x, 0.54, enemy.center.z)
 				table.insert(pickups, { position = p, transform = Art.transform(p, nil, v3(0.13)) })
 			end
-			table.remove(drones, target)
+			table.remove(enemies, target)
 		else
 			playCue("hit")
 		end
@@ -230,36 +252,59 @@ local function fire()
 	end
 end
 
-local function updateDrones(dt: number)
-	for _, drone in drones do
-		local toEye = eye - drone.center
+local function updateEnemies(dt: number)
+	for _, enemy in enemies do
+		local toEye = eye - enemy.center
 		local distance = toEye:length()
 		local direction = if distance > 0.001 then toEye / v3(distance) else forward
-		local sight = Collision.wallDistance(solids, drone.center, direction, distance) >= distance
+		local sight = Collision.wallDistance(solids, enemy.center, direction, distance) >= distance
 		local flat = v3(direction.x, 0, direction.z)
-		local side = v3(flat.z, 0, -flat.x) * v3(drone.side)
+		local side = v3(flat.z, 0, -flat.x) * v3(enemy.side)
 		local advance = if not sight or distance > 8.4 then 1 elseif distance < 3 then -0.7 else 0.12
 		local steer = flat * v3(advance) + side * v3(if sight then 0.72 else 0.48)
-		local speed = if drone.charge > 0 then 1.25 else 2.1 + wave * 0.36
-		drone.feet = Collision.move(solids, drone.feet, steer * v3(dt * speed), 0.61, 0.88)
-		drone.center = drone.feet + v3(0, 0.44 + 0.12 * math.sin(elapsed * 3.4 + drone.phase), 0)
-		drone.transform.position = drone.center
-		drone.transform.rotation = v3(0, math.deg(math.atan2(direction.x, direction.z)), math.sin(elapsed * 3.4 + drone.phase) * 7)
+		local speed = if enemy.charge > 0 then 1.25 else 2.1 + wave * 0.36
+		local heading = math.deg(math.atan2(direction.x, direction.z))
+		if enemy.isGuard then
+			local previous = enemy.feet
+			local approach = if sight then flat else steer
+			if enemy.charge <= 0 and (not sight or distance > 8.4) and approach:length() > 0.001 then
+				enemy.feet = Collision.move(solids, previous, approach:normalize() * v3(dt * guardWalkSpeed), 0.32, guardHeight)
+			end
+			local motion = enemy.feet - previous
+			local distanceMoved = motion:length()
+			local walking = distanceMoved > 0.0005
+			if walking ~= enemy.guardWalking then
+				models.guard:playAnimation(if walking then "Walk_Formal_Loop" else "Idle_Loop")
+				enemy.guardWalking = walking
+			end
+			models.guard:update(if walking then distanceMoved / guardWalkSpeed else dt)
+			enemy.center = enemy.feet + guardChest
+			enemy.transform.position = enemy.feet + guardOriginOffset
+			-- The Rocketbox VRM faces along -Z in its authored pose.
+			local facing = if walking then math.deg(math.atan2(motion.x, motion.z)) else heading
+			enemy.transform.rotation = v3(0, facing + 180, 0)
+		else
+			enemy.feet = Collision.move(solids, enemy.feet, steer * v3(dt * speed), 0.61, 0.88)
+			local hover = math.sin(elapsed * 3.4 + enemy.phase)
+			enemy.center = enemy.feet + v3(0, 0.44 + 0.12 * hover, 0)
+			enemy.transform.position = enemy.center
+			enemy.transform.rotation = v3(0, heading, hover * 7)
+		end
 
-		drone.cooldown = math.max(0, drone.cooldown - dt)
-		if drone.charge > 0 then
-			drone.charge -= dt
-			if drone.charge <= 0 and sight then
-				local offset = eye - drone.center
+		enemy.cooldown = math.max(0, enemy.cooldown - dt)
+		if enemy.charge > 0 then
+			enemy.charge -= dt
+			if enemy.charge <= 0 and sight then
+				local offset = eye - enemy.center
 				if offset:length() > 0.001 then
 					local shot = offset:normalize()
-					local start = drone.center + shot * v3(0.48)
+					local start = enemy.center + shot * v3(0.48)
 					table.insert(bolts, { transform = Art.transform(start, nil, v3(0.093)), velocity = shot * v3(8.5 + wave), life = 3 })
 				end
 			end
-		elseif drone.cooldown == 0 and sight and distance < 21 then
-			drone.charge = 0.52
-			drone.cooldown = 1.7 + (drone.phase % 1) * 1.15 - wave * 0.12
+		elseif enemy.cooldown == 0 and sight and distance < 21 then
+			enemy.charge = 0.52
+			enemy.cooldown = 1.7 + (enemy.phase % 1) * 1.15 - wave * 0.12
 		end
 	end
 end
@@ -331,6 +376,14 @@ function setup()
 end
 
 function ready()
+	if models.guard:isReady() then
+		local bounds = models.guard:getAABB()
+		local height = bounds.max.y - bounds.min.y
+		if height > 0 then
+			guardScale = v3(guardHeight / height)
+			guardOriginOffset = v3(0, -bounds.min.y * guardScale.y, 0)
+		end
+	end
 	updateCamera(1)
 	readyToDraw = true
 end
@@ -375,11 +428,11 @@ function update()
 	if pressed(keys.R) then startReload() end
 	if sn.Mouse.isPressed(sn.Mouse.LEFT) or sn.Mouse.isDown(sn.Mouse.LEFT) then fire() end
 
-	updateDrones(dt)
+	updateEnemies(dt)
 	updateEffects(dt)
 	if health == 0 then
 		changeState("lost")
-	elseif #drones == 0 then
+	elseif #enemies == 0 then
 		if wave == #waveSizes then
 			changeState("won")
 		else
@@ -409,9 +462,18 @@ function draw()
 		renderer:setFillLight(bayLight)
 	end
 	for _, part in parts do renderer:drawModel(world, part.model, part.transform) end
-	for _, drone in drones do
-		renderer:drawModel(world, models.drone, drone.transform)
-		renderer:drawModel(world, if drone.charge > 0 then models.alertVisor else models.visor, drone.transform)
+	for _, enemy in enemies do
+		if enemy.isGuard then
+			renderer:drawModel(world, models.guard, enemy.transform)
+			if enemy.charge > 0 then
+				local heading = math.rad(enemy.transform.rotation.y)
+				guardAlertPose.position = enemy.center - v3(math.sin(heading), 0, math.cos(heading)) * v3(0.24)
+				renderer:drawModel(world, models.bolt, guardAlertPose)
+			end
+		else
+			renderer:drawModel(world, models.drone, enemy.transform)
+			renderer:drawModel(world, if enemy.charge > 0 then models.alertVisor else models.visor, enemy.transform)
+		end
 	end
 	for _, bolt in bolts do renderer:drawModel(world, models.bolt, bolt.transform) end
 	for _, spark in sparks do renderer:drawModel(world, models.sparks, spark.transform) end
@@ -428,6 +490,6 @@ function draw()
 	end
 
 	local reloadProgress = if reload > 0 then 1 - reload / reloadDuration else nil
-	hud:draw(state, wave, #waveSizes, #drones, health, charge, reserve, capacity, score, intermission,
+	hud:draw(state, wave, #waveSizes, #enemies, health, charge, reserve, capacity, score, intermission,
 		reloadProgress, hit, damage, aiming, fromLauncher)
 end

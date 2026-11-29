@@ -91,7 +91,7 @@ function Hud:draw(state: string, wave: number, total: number, enemies: number, h
 		local action = if state == "title" then "ENTER / CLICK   DEPLOY" elseif state == "paused" then "ENTER / CLICK   RESUME" else "ENTER / CLICK   RETRY"
 		text(pass, title, if w >= 560 then self.headline else self.subhead, cx, y + 27, pivot.TopCenter)
 		if state ~= "paused" then
-			local description = if state == "title" then "Clear three waves of security drones." else string.format("SCORE  %04d     /     WAVE  %02d", score, wave)
+			local description = if state == "title" then "Clear three waves of guards and drones." else string.format("SCORE  %04d     /     WAVE  %02d", score, wave)
 			text(pass, description, self.subhead, cx, y + 119, pivot.TopCenter)
 		end
 		fill(cx - 132, y + 165, 264, 41, self.track)

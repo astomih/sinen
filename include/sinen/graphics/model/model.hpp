@@ -9,6 +9,7 @@
 #include <graphics/texture/texture.hpp>
 #include <math/geometry/bbox.hpp>
 #include <math/geometry/mesh.hpp>
+#include <utility>
 
 namespace sinen {
 enum class TextureKey : UInt32 {
@@ -29,6 +30,8 @@ public:
     bool flipNormalY = false;
     // Bake the authored node pose even when the file contains animations.
     bool staticScene = false;
+    // Optional GLB with named clips retargeted to the VRM's node hierarchy.
+    String animationPath;
   };
   struct SurfaceProperties {
     float roughnessFactor = 1.0f;
@@ -55,7 +58,7 @@ public:
   /**
    * @brief Load the model from a file
    *
-   * @brief Model format is a custom format(.sim)
+   * @brief Load a model, including glTF and VRM assets.
    * @param str
    */
   void load(StringView str);
@@ -71,7 +74,9 @@ public:
   void loadSprite();
   void loadBox();
   void play(float start);
+  bool playAnimation(StringView name);
   void update(float delta_time);
+  bool hasVrmAnimations() const { return !vrmAnimations.empty(); }
   const AABB &getAABB() const;
   Ptr<void> data;
   Buffer getBoneUniformBuffer() const;
@@ -97,6 +102,7 @@ public:
     Mat4 finalTransform;
     uint32_t index;
   };
+  static constexpr size_t shaderBoneCapacity = 256;
   using BoneMap = Hashmap<String, BoneInfo>;
   const BoneMap &getBoneMap() { return this->boneMap; }
 
@@ -107,6 +113,7 @@ public:
 private:
   void finalizeImport(const Ptr<void> &state);
   void updateBounds();
+  void clearAnimation();
   void loadBoneUniform(float time);
   float time = 0.0f;
   AABB localAABB;
@@ -118,6 +125,8 @@ private:
   Array<Mat4> boneMatrices;
 
   SkeletalAnimation skeletalAnimation;
+  Array<std::pair<String, SkeletalAnimation>> vrmAnimations;
+  size_t currentVrmAnimation = 0;
   BoneMap boneMap;
   Array<Ptr<Texture>> textures;
 };

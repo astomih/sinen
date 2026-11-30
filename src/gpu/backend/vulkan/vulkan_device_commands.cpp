@@ -1,4 +1,3 @@
-#ifndef EMSCRIPTEN
 #include "vulkan_command.hpp"
 #include "vulkan_device.hpp"
 
@@ -257,5 +256,3 @@ void Device::submitCommandBuffer(Ptr<gpu::CommandBuffer> commandBuffer) {
   }
 }
 } // namespace sinen::gpu::vulkan
-
-#endif // EMSCRIPTEN

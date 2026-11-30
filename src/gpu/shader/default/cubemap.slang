@@ -2,17 +2,10 @@
   [[vk::binding(bind, 1)]]                                                     \
   cbuffer name : register(b##bind, space1)
 
-#ifdef SINEN_TARGET_WEBGPU
-#define COMBINED_CUBE_SAMPLER(name, logicalBind, textureBind, samplerBind)     \
-  [[vk::binding(textureBind, 2)]]                                              \
-  SamplerCube name : register(t##textureBind, space2)                          \
-      : register(s##samplerBind, space2);
-#else
 #define COMBINED_CUBE_SAMPLER(name, logicalBind, textureBind, samplerBind)     \
   [[vk::binding(logicalBind, 2)]]                                              \
   SamplerCube name : register(t##logicalBind, space2)                          \
       : register(s##logicalBind, space2);
-#endif
 
 struct VSInput {
   float3 position : POSITION;

@@ -28,8 +28,6 @@ local selectedStageName = "Fragment"
 local selectedStageSuffix = "frag"
 local includeSPIRV = true
 local includeSPIRV13 = true
-local includeWGSL = true
-local includeDXIL = true
 local writeDebugJson = false
 local directoryScrollY = 0.0
 local fileScrollY = 0.0
@@ -135,10 +133,6 @@ local function formatName(format: any): string
 		return "SPIR-V"
 	elseif format == sn.ShaderFormat.SPIRV_1_3 then
 		return "SPIR-V 1.3"
-	elseif format == sn.ShaderFormat.WGSL then
-		return "WGSL"
-	elseif format == sn.ShaderFormat.DXIL then
-		return "DXIL"
 	end
 	return "Unknown"
 end
@@ -175,12 +169,6 @@ local function compileSelected()
 	end
 	if includeSPIRV13 then
 		table.insert(formats, sn.ShaderFormat.SPIRV_1_3)
-	end
-	if includeWGSL then
-		table.insert(formats, sn.ShaderFormat.WGSL)
-	end
-	if includeDXIL then
-		table.insert(formats, sn.ShaderFormat.DXIL)
 	end
 
 	if #formats == 0 then
@@ -340,18 +328,14 @@ function draw()
 	)
 
 	local formatY = controlsY + 88.0
-	local formatW = (rightWidth - 18.0) / 4.0
+	local formatW = (rightWidth - 6.0) / 2.0
 	includeSPIRV = sn.Gui.checkbox("SPIR-V", includeSPIRV, sn.Rect.new(rightX, formatY, formatW, 30.0))
 	includeSPIRV13 =
 		sn.Gui.checkbox("SPV 1.3", includeSPIRV13, sn.Rect.new(rightX + formatW + 6.0, formatY, formatW, 30.0))
-	includeWGSL =
-		sn.Gui.checkbox("WGSL", includeWGSL, sn.Rect.new(rightX + (formatW + 6.0) * 2.0, formatY, formatW, 30.0))
-	includeDXIL =
-		sn.Gui.checkbox("DXIL", includeDXIL, sn.Rect.new(rightX + (formatW + 6.0) * 3.0, formatY, formatW, 30.0))
 	writeDebugJson = sn.Gui.checkbox(
 		"Debug JSON",
 		writeDebugJson,
-		sn.Rect.new(rightX, formatY + 38.0, math.max(140.0, formatW * 1.5), 30.0)
+		sn.Rect.new(rightX, formatY + 38.0, formatW, 30.0)
 	)
 
 	local output = "Output: "

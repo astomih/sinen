@@ -163,76 +163,6 @@ countSpirvUniformBufferSlots(const void *data, size_t size, ShaderStage stage) {
   return slots;
 }
 
-std::optional<uint32_t> parseWgslBinding(StringView source, size_t bindingPos) {
-  constexpr StringView bindingPrefix = "@binding(";
-  size_t valuePos = bindingPos + bindingPrefix.size();
-  if (valuePos >= source.size()) {
-    return std::nullopt;
-  }
-
-  uint32_t value = 0;
-  bool parsedDigit = false;
-  while (valuePos < source.size() && source[valuePos] >= '0' &&
-         source[valuePos] <= '9') {
-    parsedDigit = true;
-    value = value * 10 + static_cast<uint32_t>(source[valuePos] - '0');
-    valuePos++;
-  }
-  if (!parsedDigit || valuePos >= source.size() || source[valuePos] != ')') {
-    return std::nullopt;
-  }
-  return value;
-}
-
-std::optional<uint32_t> countWgslUniformBufferSlots(const void *data,
-                                                    size_t size) {
-  if (!data) {
-    return std::nullopt;
-  }
-
-  StringView source(static_cast<const char *>(data), size);
-  constexpr StringView uniformDecl = "var<uniform>";
-  constexpr StringView bindingPrefix = "@binding(";
-  uint32_t slots = 0;
-  uint32_t fallbackCount = 0;
-  bool foundBinding = false;
-  size_t pos = 0;
-  while ((pos = source.find(uniformDecl, pos)) != StringView::npos) {
-    fallbackCount++;
-    const size_t lineStart = source.rfind('\n', pos);
-    const size_t bindingPos = source.rfind(bindingPrefix, pos);
-    if (bindingPos != StringView::npos &&
-        (lineStart == StringView::npos || bindingPos > lineStart)) {
-      const std::optional<uint32_t> binding =
-          parseWgslBinding(source, bindingPos);
-      if (binding) {
-        foundBinding = true;
-        slots = std::max(slots, *binding + 1);
-      }
-    }
-    pos += uniformDecl.size();
-  }
-  if (!foundBinding && fallbackCount > 0) {
-    return fallbackCount;
-  }
-  return slots;
-}
-
-void overrideUniformBufferSlotCountFromCode(
-    ShaderCompiler::ReflectionData &reflectionData, ShaderFormat format,
-    ShaderStage stage, const void *data, size_t size) {
-  std::optional<uint32_t> count;
-  if (format == ShaderFormat::WGSL) {
-    count = countWgslUniformBufferSlots(data, size);
-  } else if (format == ShaderFormat::SPIRV ||
-             format == ShaderFormat::SPIRV_1_3) {
-    count = countSpirvUniformBufferSlots(data, size, stage);
-  }
-  if (count) {
-    reflectionData.numUniformBuffers = *count;
-  }
-}
-
 bool isParameterLocationUsed(slang::IMetadata *metadata,
                              SlangParameterCategory category,
                              SlangUInt spaceIndex, SlangUInt registerIndex,
@@ -562,54 +492,24 @@ Array<char> ShaderCompiler::compileSource(StringView moduleName,
   SessionDesc sessionDesc = {};
 
   std::array<TargetDesc, 1> targetDesc = {};
-  bool emitSpirvDirectly = false;
+  targetDesc[0].format = SLANG_SPIRV;
   switch (format) {
   case ShaderFormat::SPIRV:
-    targetDesc[0].format = SLANG_SPIRV;
     targetDesc[0].profile = globalSession->findProfile("spirv_1_4");
-    emitSpirvDirectly = true;
     break;
   case ShaderFormat::SPIRV_1_3:
-    targetDesc[0].format = SLANG_SPIRV;
     targetDesc[0].profile = globalSession->findProfile("spirv_1_3");
-    emitSpirvDirectly = true;
     break;
-  case ShaderFormat::WGSL:
-    targetDesc[0].format = SLANG_WGSL;
-    targetDesc[0].profile = globalSession->findProfile("wgsl_1_0");
-    break;
-  case ShaderFormat::DXBC:
-    targetDesc[0].format = SLANG_DXBC;
-    targetDesc[0].profile = globalSession->findProfile("sm_5_1");
-    break;
-  case ShaderFormat::DXIL:
-    targetDesc[0].format = SLANG_DXIL;
-    targetDesc[0].profile = globalSession->findProfile(
-        stage == ShaderStage::RayGeneration || stage == ShaderStage::AnyHit ||
-                stage == ShaderStage::ClosestHit ||
-                stage == ShaderStage::Miss ||
-                stage == ShaderStage::Intersection ||
-                stage == ShaderStage::Callable
-            ? "lib_6_3"
-            : "sm_6_5");
-    break;
+  default:
+    return {};
   }
   sessionDesc.targets = targetDesc.data();
   sessionDesc.targetCount = targetDesc.size();
-  std::array<slang::PreprocessorMacroDesc, 1> macros = {};
-  if (format == ShaderFormat::WGSL) {
-    macros[0] = {"SINEN_TARGET_WEBGPU", "1"};
-    sessionDesc.preprocessorMacros = macros.data();
-    sessionDesc.preprocessorMacroCount = macros.size();
-  }
-  std::array<slang::CompilerOptionEntry, 1> options = {};
-  if (emitSpirvDirectly) {
-    options[0] = {
-        slang::CompilerOptionName::EmitSpirvDirectly,
-        {slang::CompilerOptionValueKind::Int, 1, 0, nullptr, nullptr}};
-    sessionDesc.compilerOptionEntries = options.data();
-    sessionDesc.compilerOptionEntryCount = options.size();
-  }
+  const slang::CompilerOptionEntry emitSpirvDirectly = {
+      slang::CompilerOptionName::EmitSpirvDirectly,
+      {slang::CompilerOptionValueKind::Int, 1, 0, nullptr, nullptr}};
+  sessionDesc.compilerOptionEntries = &emitSpirvDirectly;
+  sessionDesc.compilerOptionEntryCount = 1;
   sessionDesc.defaultMatrixLayoutMode = SLANG_MATRIX_LAYOUT_ROW_MAJOR;
 
   Slang::ComPtr<ISession> session;
@@ -732,9 +632,11 @@ Array<char> ShaderCompiler::compileSource(StringView moduleName,
   }
 
   reflectionData = getReflectionData(linkedProgram, metadata);
-  overrideUniformBufferSlotCountFromCode(reflectionData, format, stage,
-                                         compiledCode->getBufferPointer(),
-                                         compiledCode->getBufferSize());
+  if (const auto slots = countSpirvUniformBufferSlots(
+          compiledCode->getBufferPointer(), compiledCode->getBufferSize(),
+          stage)) {
+    reflectionData.numUniformBuffers = *slots;
+  }
   fillMissingResourceBindings(linkedProgram, reflectionData);
   Array<char> shaderData(compiledCode->getBufferSize());
   std::memcpy(shaderData.data(), compiledCode->getBufferPointer(),

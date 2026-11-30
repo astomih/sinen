@@ -986,13 +986,9 @@ void Model::load(StringView path, const LoadOptions &options) {
       const String hint = assimpHintFromPath(pathStr);
       const bool vrm = hint == "vrm";
       bool readFromMemory = vrm;
-#if defined(SINEN_PLATFORM_EMSCRIPTEN) || defined(EMSCRIPTEN)
-      readFromMemory = true;
-#else
       readFromMemory = readFromMemory ||
                        (AssetReader::isArchiveMounted() &&
                         AssetReader::exists(pathStr));
-#endif
       if (readFromMemory) {
         stage = "read model bytes";
         const String modelBytes = AssetReader::readAsString(pathStr);

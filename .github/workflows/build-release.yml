@@ -60,8 +60,6 @@ jobs:
           path: |
             build/windows-release/vendor/upstream/slang/_deps
             build/windows-release/vendor/upstream/slang/slang-*-windows-*
-            build/windows-release/vendor/upstream/slang/slang-tint-windows-x64
-            build/windows-release/vendor/upstream/slang/webgpu_dawn-windows-x64
           key: ${{ runner.os }}-windows-release-deps-v3-${{ hashFiles('xmake.lua', 'xmake/**', '.gitmodules', 'plugins/shader_compiler/libs/slang/CMakeLists.txt') }}
           restore-keys: |
             ${{ runner.os }}-windows-release-deps-v3-
@@ -69,7 +67,7 @@ jobs:
       - name: Configure
         shell: pwsh
         run: |
-          xmake f -c -o build/windows-release -p windows -a x64 -m release --vs=2022 --sinen_webgpu_dawn=n
+          xmake f -c -o build/windows-release -p windows -a x64 -m release --vs=2022
 
       - name: Build
         shell: pwsh
@@ -263,94 +261,12 @@ jobs:
           name: sinen-android-apk
           path: dist/sinen-android-*.apk
 
-  build_emscripten:
-    name: Build Emscripten
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-        with:
-          submodules: recursive
-
-      - name: Setup Emscripten
-        uses: mymindstorm/setup-emsdk@v14
-
-      - name: Setup xmake
-        uses: xmake-io/github-action-setup-xmake@v1
-        with:
-          xmake-version: latest
-
-      - name: Configure
-        shell: bash
-        run: |
-          xmake f -c -o build/emscripten -p wasm -a wasm32 -m release --toolchain=emcc --sinen_shader_compiler=n --sinen_preload="$GITHUB_WORKSPACE/examples"
-
-      - name: Build
-        shell: bash
-        run: xmake build --all
-
-      - name: Package WebGPU Site
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          mkdir -p dist/webgpu
-          cp build/emscripten/sinen.html dist/webgpu/index.html
-          cp build/emscripten/sinen.js dist/webgpu/
-          cp build/emscripten/sinen.wasm dist/webgpu/
-          cp build/emscripten/sinen.data dist/webgpu/
-
-          (
-            cd dist/webgpu
-            zip -r ../sinen-webgpu.zip .
-          )
-
-      - name: Upload Emscripten Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: sinen-webgpu-zip
-          path: dist/sinen-webgpu.zip
-
-      - name: Upload WebGPU Site Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: sinen-webgpu-site
-          path: dist/webgpu
-
-  deploy_webgpu:
-    name: Publish WebGPU Site
-    runs-on: ubuntu-latest
-    needs:
-      - build_emscripten
-    concurrency:
-      group: gh-pages
-      cancel-in-progress: false
-
-    steps:
-      - name: Download WebGPU Site Artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: sinen-webgpu-site
-          path: dist/webgpu
-
-      - name: Publish WebGPU Site
-        uses: peaceiris/actions-gh-pages@v3
-        with:
-          github_token: ${{ secrets.GITHUB_TOKEN }}
-          publish_branch: gh-pages
-          publish_dir: dist/webgpu
-          destination_dir: webgpu
-          keep_files: true
-
   release:
     name: Create Release
     runs-on: ubuntu-latest
     needs:
       - build_windows
       - build_android
-      - build_emscripten
-      - deploy_webgpu
 
     steps:
       - name: Checkout
@@ -369,13 +285,6 @@ jobs:
         with:
           name: sinen-android-apk
           path: release-assets
-
-      - name: Download Zip Release Artifacts
-        uses: actions/download-artifact@v4
-        with:
-          pattern: sinen-*-zip
-          path: release-assets
-          merge-multiple: true
 
       - name: Create Date Version
         id: version

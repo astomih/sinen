@@ -1,6 +1,5 @@
 #include "vulkan_convert.hpp"
 
-#ifndef EMSCRIPTEN
 namespace sinen::gpu::vulkan::convert {
 VkFormat textureFormatFrom(gpu::TextureFormat format) {
   switch (format) {
@@ -260,5 +259,3 @@ VkAttachmentStoreOp storeOpFrom(gpu::StoreOp op) {
   }
 }
 } // namespace sinen::gpu::vulkan::convert
-#endif // EMSCRIPTEN
-

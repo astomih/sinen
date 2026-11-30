@@ -9,10 +9,6 @@
 #include <platform/input/keyboard.hpp>
 #include <platform/io/filesystem.hpp>
 
-#ifdef SINEN_PLATFORM_EMSCRIPTEN
-#include <emscripten/html5.h>
-#endif
-
 namespace sinen {
 Vec2 windowSize = Vec2(1280.f, 720.f);
 String windowName;
@@ -22,10 +18,7 @@ bool bFullscreen = false;
 
 bool Window::initialize(StringView name) {
   windowName = name;
-  uint64_t windowFlags = 0;
-#if !defined(SINEN_PLATFORM_EMSCRIPTEN)
-  windowFlags |= SDL_WINDOW_VULKAN;
-#endif
+  SDL_WindowFlags windowFlags = SDL_WINDOW_VULKAN;
 #ifdef __ANDROID__
   windowFlags |=
       SDL_WINDOW_FULLSCREEN | SDL_WINDOW_BORDERLESS | SDL_WINDOW_INPUT_FOCUS;
@@ -45,26 +38,6 @@ bool Window::initialize(StringView name) {
   int x = 0;
   int y = 0;
   SDL_GetWindowSize(pSdlWindow, &x, &y);
-#ifdef SINEN_PLATFORM_EMSCRIPTEN
-  const int fallbackW =
-      static_cast<int>(windowSize.x > 0 ? windowSize.x : 1280.f);
-  const int fallbackH =
-      static_cast<int>(windowSize.y > 0 ? windowSize.y : 720.f);
-  int canvasW = 0;
-  int canvasH = 0;
-  emscripten_get_canvas_element_size("#canvas", &canvasW, &canvasH);
-  if (canvasW <= 0 || canvasH <= 0) {
-    canvasW = fallbackW;
-    canvasH = fallbackH;
-    emscripten_set_canvas_element_size("#canvas", canvasW, canvasH);
-    emscripten_set_element_css_size("#canvas", canvasW, canvasH);
-    SDL_SetWindowSize(pSdlWindow, canvasW, canvasH);
-  }
-  if (canvasW > 0 && canvasH > 0) {
-    x = canvasW;
-    y = canvasH;
-  }
-#endif
   if (x > 0 && y > 0) {
     windowSize.x = static_cast<float>(x);
     windowSize.y = static_cast<float>(y);

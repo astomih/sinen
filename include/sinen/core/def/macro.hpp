@@ -29,9 +29,4 @@
 #define SINEN_PLATFORM_MOBILE
 #endif
 
-#ifdef __EMSCRIPTEN__
-#define SINEN_PLATFORM_EMSCRIPTEN
-#define SINEN_PLATFORM_WEB
-#endif
-
 #endif // !SINEN_MACRO_HPP

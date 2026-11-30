@@ -1,6 +1,5 @@
 #include "vulkan_command.hpp"
 
-#ifndef EMSCRIPTEN
 #include "vulkan_convert.hpp"
 #include "vulkan_device.hpp"
 
@@ -1046,8 +1045,7 @@ void RenderPass::bindAccelerationStructures(
 void RenderPass::setViewport(const Viewport &viewport) {
   VkViewport vp{};
   vp.x = viewport.x;
-  // Match SDL_GPU's Vulkan backend: flip the Vulkan viewport so the public
-  // coordinate system stays consistent with D3D12/SDL_GPU.
+  // Flip the Vulkan viewport to match the public coordinate system.
   vp.y = viewport.y + viewport.height;
   vp.width = viewport.width;
   vp.height = -viewport.height;
@@ -1279,5 +1277,3 @@ void ComputePass::dispatchWorkgroups(UInt32 groupCountX, UInt32 groupCountY,
   vkCmdDispatch(cmd, groupCountX, groupCountY, groupCountZ);
 }
 } // namespace sinen::gpu::vulkan
-
-#endif // EMSCRIPTEN

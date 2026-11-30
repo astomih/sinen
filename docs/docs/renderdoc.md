@@ -2,7 +2,7 @@
 
 Sinen は Windows と Linux（Android を含む）で、GPU バックエンドの生成前に RenderDoc の任意のアプリ内 API へ接続します。Sinen のビルドや実行に RenderDoc のインストールは不要です。その他のプラットフォームでも同じ API を公開しますが、キャプチャは利用不可と報告されます。
 
-RenderDoc から Sinen を起動し、実行ファイルの作業ディレクトリを Sinen のリポジトリに設定してください。D3D12 や Vulkan など、RenderDoc が対応するバックエンドを選びます。キャプチャキー（既定では F12 または Print Screen）は通常どおり使えます。
+RenderDoc から Sinen を起動し、実行ファイルの作業ディレクトリを Sinen のリポジトリに設定してください。キャプチャキー（既定では F12 または Print Screen）は通常どおり使えます。
 
 ライブラリを明示的に読み込むには、起動前にパスを設定します。
 

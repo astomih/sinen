@@ -1,4 +1,3 @@
-#ifndef EMSCRIPTEN
 #include "vulkan_command.hpp"
 #include "vulkan_convert.hpp"
 #include "vulkan_device.hpp"
@@ -334,8 +333,19 @@ Ptr<gpu::Shader> Device::createShader(const Shader::CreateInfo &createInfo) {
                  "Vulkan: createShader failed because device is unavailable");
     return nullptr;
   }
-  if (createInfo.format != ShaderFormat::SPIRV) {
+  if (createInfo.format != ShaderFormat::SPIRV &&
+      createInfo.format != ShaderFormat::SPIRV_1_3) {
     SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Vulkan: only SPIRV supported");
+    return nullptr;
+  }
+  constexpr uint32_t spirvMagic = 0x07230203;
+  uint32_t magic = 0;
+  if (createInfo.data && createInfo.size >= 5 * sizeof(uint32_t) &&
+      createInfo.size % sizeof(uint32_t) == 0) {
+    std::memcpy(&magic, createInfo.data, sizeof(magic));
+  }
+  if (magic != spirvMagic) {
+    SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Vulkan: invalid SPIR-V shader");
     return nullptr;
   }
   VkShaderModuleCreateInfo ci{};
@@ -384,5 +394,3 @@ String Device::getName() const {
   return String(properties.deviceName, getCreateInfo().allocator);
 }
 } // namespace sinen::gpu::vulkan
-
-#endif // EMSCRIPTEN

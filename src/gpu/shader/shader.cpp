@@ -45,25 +45,6 @@ ShaderStage toShaderStage(ShaderStage stage) {
   return ShaderStage::Vertex;
 }
 
-ShaderFormat formatFromPath(StringView path) {
-  constexpr StringView wgslExt = ".wgsl";
-  constexpr StringView dxbcExt = ".dxbc";
-  constexpr StringView dxilExt = ".dxil";
-  if (path.size() >= wgslExt.size() &&
-      path.substr(path.size() - wgslExt.size()) == wgslExt) {
-    return ShaderFormat::WGSL;
-  }
-  if (path.size() >= dxbcExt.size() &&
-      path.substr(path.size() - dxbcExt.size()) == dxbcExt) {
-    return ShaderFormat::DXBC;
-  }
-  if (path.size() >= dxilExt.size() &&
-      path.substr(path.size() - dxilExt.size()) == dxilExt) {
-    return ShaderFormat::DXIL;
-  }
-  return ShaderFormat::SPIRV;
-}
-
 static void scheduleOnPreDraw(std::function<void()> f) {
   Graphics::addPreDrawFunc(std::move(f));
 }
@@ -110,10 +91,7 @@ void Shader::load(StringView vertex_shader, ShaderStage stage) {
   this->async = makePtr<AsyncState>();
   const Ptr<AsyncState> state = this->async;
   state->debugName = "Shader::load(" + String(vertex_shader) + ")";
-  const auto shaderFormat = formatFromPath(vertex_shader);
-  const auto preferredFormat =
-      ShaderBundle::preferredFormatFor(Graphics::getDevice()->getBackendAPI());
-  this->format = shaderFormat;
+  this->format = ShaderFormat::SPIRV;
   this->stage = stage;
   this->code.clear();
   this->numSamplers = 0;
@@ -126,14 +104,16 @@ void Shader::load(StringView vertex_shader, ShaderStage stage) {
 
   const String path = vertex_shader.data();
   state->future = globalThreadPool().submit(
-      [state, path, stage, shaderFormat, preferredFormat] {
+      [state, path, stage] {
         auto str = AssetReader::readAsString(path);
         if (ShaderBundle::isBundle(str)) {
-          auto selected = ShaderBundle::select(str, stage, preferredFormat);
+          auto selected = ShaderBundle::select(str, stage, ShaderFormat::SPIRV);
+          if (!selected) {
+            selected = ShaderBundle::select(str, stage, ShaderFormat::SPIRV_1_3);
+          }
           if (!selected) {
             SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                         "Shader bundle does not contain requested backend "
-                         "format");
+                         "Shader bundle does not contain SPIR-V for this stage");
             state->valid = false;
             return;
           }
@@ -153,16 +133,12 @@ void Shader::load(StringView vertex_shader, ShaderStage stage) {
             }
           }
         } else {
-          if (shaderFormat == ShaderFormat::WGSL &&
-              (str.empty() || str.back() != '\0')) {
-            str.push_back('\0');
-          }
           state->spirv.resize(str.size());
           if (!str.empty()) {
             std::memcpy(state->spirv.data(), str.data(), str.size());
           }
 
-          state->shaderFormat = shaderFormat;
+          state->shaderFormat = ShaderFormat::SPIRV;
           state->numUniformBuffers = 1;
           state->numSamplers = (stage == ShaderStage::Fragment) ? 1u : 0u;
           state->gpuStage = stage;
@@ -182,8 +158,7 @@ void Shader::load(StringView vertex_shader, ShaderStage stage) {
         info.allocator = allocator;
         info.size = state->spirv.size();
         info.data = state->spirv.data();
-        info.entrypoint =
-            ShaderBundle::entryPointFor(state->gpuStage, state->shaderFormat);
+        info.entrypoint = "main";
         info.format = state->shaderFormat;
         info.stage = state->gpuStage;
         info.numSamplers = state->numSamplers;
@@ -206,9 +181,7 @@ void Shader::load(StringView vertex_shader, ShaderStage stage) {
 }
 
 void Shader::compileAndLoad(StringView name, ShaderStage stage) {
-  GPUBackendAPI backendAPI = Graphics::getDevice()->getBackendAPI();
-  ShaderFormat format = ShaderBundle::preferredFormatFor(backendAPI);
-  compileAndLoad(name, stage, format);
+  compileAndLoad(name, stage, ShaderFormat::SPIRV);
 }
 void Shader::compileAndLoad(StringView name, ShaderStage stage,
                             ShaderFormat format) {
@@ -246,10 +219,6 @@ void Shader::compileAndLoad(StringView name, ShaderStage stage,
       return;
     }
     state->spirv = std::move(compiled.code);
-    if (format == ShaderFormat::WGSL &&
-        (state->spirv.empty() || state->spirv.back() != '\0')) {
-      state->spirv.push_back('\0');
-    }
 
     state->shaderFormat = format;
     state->numUniformBuffers = compiled.numUniformBuffers;
@@ -274,8 +243,7 @@ void Shader::compileAndLoad(StringView name, ShaderStage stage,
         info.allocator = allocator;
         info.size = state->spirv.size();
         info.data = state->spirv.data();
-        info.entrypoint =
-            ShaderBundle::entryPointFor(state->gpuStage, state->shaderFormat);
+        info.entrypoint = "main";
         info.format = state->shaderFormat;
         info.stage = state->gpuStage;
         info.numSamplers = state->numSamplers;

@@ -179,48 +179,6 @@ bool resolveAppLogicalPath(StringView path, String &resolvedPath) {
                               resolvedPath);
 }
 
-#if defined(SINEN_PLATFORM_EMSCRIPTEN) || defined(EMSCRIPTEN)
-static String normalizeVirtualPath(StringView path) {
-  Array<String> parts;
-  String current;
-  for (char c : path) {
-    const char normalized = (c == '\\') ? '/' : c;
-    if (normalized == '/') {
-      if (current.empty() || current == ".") {
-        current.clear();
-      } else if (current == "..") {
-        if (!parts.empty()) {
-          parts.pop_back();
-        }
-        current.clear();
-      } else {
-        parts.push_back(current);
-        current.clear();
-      }
-      continue;
-    }
-    current.push_back(normalized);
-  }
-  if (!current.empty() && current != ".") {
-    if (current == "..") {
-      if (!parts.empty()) {
-        parts.pop_back();
-      }
-    } else {
-      parts.push_back(current);
-    }
-  }
-
-  String out = "/";
-  for (size_t i = 0; i < parts.size(); ++i) {
-    if (i > 0) {
-      out.push_back('/');
-    }
-    out += parts[i];
-  }
-  return out;
-}
-#endif
 } // namespace
 
 Array<String> Filesystem::enumerateDirectory(StringView path) {
@@ -347,9 +305,7 @@ String Filesystem::getAppBaseDirectory() {
 }
 
 String Filesystem::getUserDirectory() {
-#if defined(SINEN_PLATFORM_EMSCRIPTEN) || defined(EMSCRIPTEN)
-  return "";
-#elif defined(__ANDROID__)
+#ifdef __ANDROID__
   return "/sdcard/Android/media/astomih.sinen.app";
 #else
   char *prefPath = SDL_GetPrefPath("astomih", "sinen");
@@ -366,24 +322,6 @@ bool Filesystem::resolveSandboxPath(StringView path, FilesystemAccess access,
                                     String &resolvedPath) {
   (void)access;
 
-#if defined(SINEN_PLATFORM_EMSCRIPTEN) || defined(EMSCRIPTEN)
-  if (startsWithUserScheme(path)) {
-    resolvedPath.clear();
-    return false;
-  }
-  const String basePath = startsWithLogicalRoot(path)
-                              ? "/"
-                              : Script::getBaseDirectory();
-  if (!startsWithLogicalRoot(path) && startsWithUserScheme(basePath)) {
-    resolvedPath.clear();
-    return false;
-  }
-  const String logicalPath =
-      startsWithLogicalRoot(path) ? stripLogicalRoot(path) : String(path);
-  resolvedPath =
-      normalizeVirtualPath(stripLogicalRoot(basePath + "/" + logicalPath));
-  return true;
-#else
   if (startsWithUserScheme(path)) {
     if (resolveUserLogicalPath(path, resolvedPath)) {
       return true;
@@ -398,7 +336,6 @@ bool Filesystem::resolveSandboxPath(StringView path, FilesystemAccess access,
 
   resolvedPath.clear();
   return false;
-#endif
 }
 
 bool Filesystem::isSandboxPathAllowed(StringView path,

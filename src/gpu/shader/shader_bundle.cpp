@@ -105,9 +105,6 @@ bool validStage(ShaderStage stage) {
 bool validFormat(ShaderFormat format) {
   switch (format) {
   case ShaderFormat::SPIRV:
-  case ShaderFormat::WGSL:
-  case ShaderFormat::DXBC:
-  case ShaderFormat::DXIL:
   case ShaderFormat::SPIRV_1_3:
     return true;
   }
@@ -167,12 +164,6 @@ const char *formatToString(ShaderFormat format) {
   switch (format) {
   case ShaderFormat::SPIRV:
     return "spirv";
-  case ShaderFormat::WGSL:
-    return "wgsl";
-  case ShaderFormat::DXBC:
-    return "dxbc";
-  case ShaderFormat::DXIL:
-    return "dxil";
   case ShaderFormat::SPIRV_1_3:
     return "spirv_1_3";
   }
@@ -182,12 +173,6 @@ const char *formatToString(ShaderFormat format) {
 bool formatFromString(StringView value, ShaderFormat &format) {
   if (value == "spirv") {
     format = ShaderFormat::SPIRV;
-  } else if (value == "wgsl") {
-    format = ShaderFormat::WGSL;
-  } else if (value == "dxbc") {
-    format = ShaderFormat::DXBC;
-  } else if (value == "dxil") {
-    format = ShaderFormat::DXIL;
   } else if (value == "spirv_1_3") {
     format = ShaderFormat::SPIRV_1_3;
   } else {
@@ -377,8 +362,7 @@ selectLegacyBinaryBundle(StringView data, ShaderStage stage,
     }
     entry.stage = static_cast<ShaderStage>(rawStage);
     entry.format = static_cast<ShaderFormat>(rawFormat);
-    if (!validStage(entry.stage) || !validFormat(entry.format) ||
-        !checkedRange(offset, size, data.size())) {
+    if (!validStage(entry.stage) || !checkedRange(offset, size, data.size())) {
       return std::nullopt;
     }
     if (entry.stage != stage || entry.format != preferredFormat) {
@@ -446,8 +430,7 @@ selectBinaryBundleV2(StringView data, ShaderStage stage,
     entry.stage = static_cast<ShaderStage>(rawStage);
     entry.format = static_cast<ShaderFormat>(rawFormat);
     uint32_t resourceBytes = 0;
-    if (!validStage(entry.stage) || !validFormat(entry.format) ||
-        !checkedRange(codeOffset, codeSize, data.size()) ||
+    if (!validStage(entry.stage) || !checkedRange(codeOffset, codeSize, data.size()) ||
         codeOffset < stringTableEnd || (codeOffset % kCodeAlignment) != 0 ||
         !checkedU32(static_cast<uint64_t>(resourceCount) * kResourceSizeV2,
                     resourceBytes) ||
@@ -513,9 +496,6 @@ selectLegacyJsonBundle(StringView data, ShaderStage stage,
     if (!stageFromString(StringView(jsonEntry["stage"].GetString(),
                                     jsonEntry["stage"].GetStringLength()),
                          entry.stage) ||
-        !formatFromString(StringView(jsonEntry["format"].GetString(),
-                                     jsonEntry["format"].GetStringLength()),
-                          entry.format) ||
         !readOptionalUint(jsonEntry, "numSamplers", entry.numSamplers) ||
         !readOptionalUint(jsonEntry, "numStorageBuffers",
                           entry.numStorageBuffers) ||
@@ -525,7 +505,12 @@ selectLegacyJsonBundle(StringView data, ShaderStage stage,
                           entry.numUniformBuffers)) {
       return std::nullopt;
     }
-    if (entry.stage != stage || entry.format != preferredFormat) {
+    // Legacy bundles can also contain entries for removed backends.
+    const auto &format = jsonEntry["format"];
+    if (!formatFromString(
+            StringView(format.GetString(), format.GetStringLength()),
+            entry.format) ||
+        entry.stage != stage || entry.format != preferredFormat) {
       continue;
     }
     if (StringView(jsonEntry["encoding"].GetString(),
@@ -742,7 +727,7 @@ String ShaderBundle::dumpJson(const Array<PackEntry> &entries) {
 std::optional<ShaderBundle::Entry>
 ShaderBundle::select(StringView data, ShaderStage stage,
                      ShaderFormat preferredFormat) {
-  if (!isBundle(data)) {
+  if (!validFormat(preferredFormat) || !isBundle(data)) {
     return std::nullopt;
   }
   if (data.size() >= kHeaderSizeV1 &&
@@ -759,45 +744,4 @@ ShaderBundle::select(StringView data, ShaderStage stage,
   return selectLegacyJsonBundle(trimLeft(data), stage, preferredFormat);
 }
 
-ShaderFormat ShaderBundle::preferredFormatFor(GPUBackendAPI backendAPI) {
-  switch (backendAPI) {
-  case GPUBackendAPI::WebGPU:
-    return ShaderFormat::WGSL;
-  case GPUBackendAPI::SDLGPU:
-    return ShaderFormat::SPIRV_1_3;
-#ifdef SINEN_PLATFORM_WINDOWS
-  case GPUBackendAPI::D3D12:
-    return ShaderFormat::DXIL;
-#endif
-  default:
-    return ShaderFormat::SPIRV;
-  }
-}
-
-const char *ShaderBundle::entryPointFor(ShaderStage stage,
-                                        ShaderFormat format) {
-  if (format == ShaderFormat::WGSL) {
-    switch (stage) {
-    case ShaderStage::Vertex:
-      return "VSMain";
-    case ShaderStage::Fragment:
-      return "FSMain";
-    case ShaderStage::Compute:
-      return "CSMain";
-    case ShaderStage::RayGeneration:
-      return "RayGenMain";
-    case ShaderStage::AnyHit:
-      return "AnyHitMain";
-    case ShaderStage::ClosestHit:
-      return "ClosestHitMain";
-    case ShaderStage::Miss:
-      return "MissMain";
-    case ShaderStage::Intersection:
-      return "IntersectionMain";
-    case ShaderStage::Callable:
-      return "CallableMain";
-    }
-  }
-  return "main";
-}
 } // namespace sinen

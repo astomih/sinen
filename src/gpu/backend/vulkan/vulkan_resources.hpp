@@ -1,6 +1,4 @@
 #pragma once
-#ifndef EMSCRIPTEN
-
 #include <core/data/ptr.hpp>
 #include <gpu/gpu_buffer.hpp>
 #include <gpu/gpu_compute_pipeline.hpp>
@@ -241,5 +239,3 @@ private:
 };
 
 } // namespace sinen::gpu::vulkan
-
-#endif // EMSCRIPTEN

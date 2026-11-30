@@ -92,8 +92,7 @@ DC と Nyquist 軸はゼロにして実数面と水平変位の整合性を保�
 `writeVertices(buffer)` は正確なサイズを検証し、既存頂点バッファを更新します。
 
 `Render3DPass:drawMesh(vertices, indices, transform, material?)` はこのレイアウトを受け取り、
-インデックス範囲と頂点の有限値を検証します。D3D12 はコマンドに属する一時バッファでストリーミングし、
-未対応バックエンドは通常の頂点・インデックスアップロードにフォールバックします。
+インデックス範囲と頂点の有限値を検証します。Vulkan では頂点・インデックスバッファにアップロードします。
 サンプルシェーダーには Fresnel 反射、空の近似、太陽の反射光、波頭の色、白波、距離フォグが含まれます。
 
 計算量は `O(N² log N)`、CPU 実装です。まず128以下を推奨します。
@@ -102,9 +101,9 @@ DC と Nyquist 軸はゼロにして実数面と水平変位の整合性を保�
 
 ## 検証
 
-`ctest --test-dir build/msvc2026-debug -R "sinen_ocean|sinen_luau_binding_tests" --output-on-failure`
+`build\build_msvc2026-debug.bat -RunTests`
 で、FFT 周波数の直接 DFT 検証、有限水深での時間発展、期待波高、seed、周期境界、法線、白波、
-DLL の Luau バッファ生成、D3D12/Vulkan の描画を検証します。
+DLL の Luau バッファ生成、Vulkan の描画を検証します。
 
 ## 参考
 

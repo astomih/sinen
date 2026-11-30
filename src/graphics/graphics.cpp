@@ -40,7 +40,6 @@ static std::list<std::function<void()>> postDrawFuncs;
 static std::list<std::function<void()>> overlayDrawFuncs;
 static Ptr<gpu::Backend> backend;
 static Ptr<gpu::Device> device;
-static GPUBackendAPI currentBackendAPI = GPUBackendAPI::SDLGPU;
 static gpu::SampleCount msaaSampleCount = gpu::SampleCount::x4;
 static Ptr<gpu::Texture> msaaColorTexture;
 static Ptr<gpu::Texture> depthTexture;
@@ -82,11 +81,7 @@ static Ptr<gpu::Texture> createColorTexture(const Vec2 &size,
                                             const char *debugName);
 static Ptr<gpu::Texture> createDepthTexture(const Vec2 &size);
 static Vec2 renderTargetSize(const Ptr<gpu::Texture> &texture);
-static bool initializeBackend(GPUBackendAPI api);
-static bool initializeBackend(GPUBackendAPI api, Allocator *allocator);
 static void releaseBackendResources();
-static Array<GPUBackendAPI> availableBackendAPIs();
-static GPUBackendAPI nextBackendAPI(GPUBackendAPI api);
 
 static void clearCurrentDrawState() {
   currentPipeline = std::nullopt;
@@ -213,14 +208,6 @@ bool Graphics::initialize(GPUBackendAPI api) {
 }
 
 bool Graphics::initialize(GPUBackendAPI api, Allocator *allocator) {
-  return initializeBackend(api, allocator);
-}
-
-static bool initializeBackend(GPUBackendAPI api) {
-  return initializeBackend(api, EngineMemory::graphics());
-}
-
-static bool initializeBackend(GPUBackendAPI api, Allocator *allocator) {
   graphicsAllocator = allocator ? allocator : EngineMemory::graphics();
   backend = gpu::RHI::createBackend(graphicsMemory(), api);
   if (!backend)
@@ -240,7 +227,6 @@ static bool initializeBackend(GPUBackendAPI api, Allocator *allocator) {
 
   auto *window = WindowNative::getWindow();
   device->claimWindow(window);
-  currentBackendAPI = device->getBackendAPI();
   BuiltinShader::initialize();
 
   // Create depth stencil target
@@ -305,15 +291,6 @@ void Graphics::shutdown() {
 }
 
 GPUBackendAPI Graphics::chooseBackendApiByPlatformFeatures() {
-#ifdef SINEN_PLATFORM_EMSCRIPTEN
-  return GPUBackendAPI::WebGPU;
-#endif
-#ifdef SINEN_PLATFORM_WINDOWS
-  return GPUBackendAPI::D3D12;
-#endif
-#ifdef SINEN_ENABLE_WEBGPU
-  return GPUBackendAPI::WebGPU;
-#endif
   return GPUBackendAPI::Vulkan;
 }
 
@@ -362,87 +339,20 @@ static void releaseBackendResources() {
   currentTargetInitialized = false;
 }
 
-GPUBackendAPI Graphics::getBackendAPI() {
-  if (device) {
-    return device->getBackendAPI();
-  }
-  return currentBackendAPI;
-}
+GPUBackendAPI Graphics::getBackendAPI() { return GPUBackendAPI::Vulkan; }
 
 String Graphics::getBackendName() { return getBackendName(getBackendAPI()); }
 
 String Graphics::getBackendName(GPUBackendAPI api) {
-  switch (api) {
-  case GPUBackendAPI::Vulkan:
-    return "Vulkan";
-#ifdef SINEN_PLATFORM_WINDOWS
-  case GPUBackendAPI::D3D12:
-    return "Direct3D12";
-#endif
-  case GPUBackendAPI::WebGPU:
-    return "WebGPU";
-  case GPUBackendAPI::SDLGPU:
-    return "SDL3_GPU";
-  default:
-    break;
-  }
-  return "unknown";
+  return api == GPUBackendAPI::Vulkan ? "Vulkan" : "unknown";
 }
 
 bool Graphics::parseBackendName(StringView name, GPUBackendAPI &api) {
-#ifdef SINEN_PLATFORM_WINDOWS
-  if (name == "d3d12" || name == "direct3d12") {
-    api = GPUBackendAPI::D3D12;
-    return true;
-  }
-#endif
   if (name == "vulkan") {
     api = GPUBackendAPI::Vulkan;
     return true;
   }
-#ifdef SINEN_ENABLE_WEBGPU
-  if (name == "webgpu" || name == "wgpu" || name == "dawn") {
-    api = GPUBackendAPI::WebGPU;
-    return true;
-  }
-#endif
-  if (name == "sdlgpu" || name == "sdl") {
-    api = GPUBackendAPI::SDLGPU;
-    return true;
-  }
   return false;
-}
-
-static Array<GPUBackendAPI> availableBackendAPIs() {
-  Array<GPUBackendAPI> apis;
-#ifdef SINEN_PLATFORM_EMSCRIPTEN
-#ifdef SINEN_ENABLE_WEBGPU
-  apis.push_back(GPUBackendAPI::WebGPU);
-#endif
-#else
-#ifdef SINEN_PLATFORM_WINDOWS
-  apis.push_back(GPUBackendAPI::D3D12);
-#endif
-  apis.push_back(GPUBackendAPI::Vulkan);
-#ifdef SINEN_ENABLE_WEBGPU
-  apis.push_back(GPUBackendAPI::WebGPU);
-#endif
-  apis.push_back(GPUBackendAPI::SDLGPU);
-#endif
-  return apis;
-}
-
-static GPUBackendAPI nextBackendAPI(GPUBackendAPI api) {
-  const auto apis = availableBackendAPIs();
-  if (apis.empty()) {
-    return api;
-  }
-  for (Size i = 0; i < apis.size(); ++i) {
-    if (apis[i] == api) {
-      return apis[(i + 1) % apis.size()];
-    }
-  }
-  return apis.front();
 }
 
 void Graphics::render() {
@@ -602,10 +512,6 @@ static UInt32 bytesPerPixelForTextureFormat(gpu::TextureFormat format) {
   }
 }
 
-static UInt32 alignTo(UInt32 value, UInt32 alignment) {
-  return (value + alignment - 1) & ~(alignment - 1);
-}
-
 static bool copyTextureBytesWithFormatConversion(const UInt8 *src, UInt8 *dst,
                                                  UInt32 width, UInt32 height,
                                                  UInt32 srcBytesPerRow,
@@ -650,41 +556,13 @@ static bool copyTextureBytesWithFormatConversion(const UInt8 *src, UInt8 *dst,
 static void
 bindCurrentTextureSamplers(const Ptr<gpu::RenderPass> &renderPass,
                            const Ptr<gpu::Sampler> &textureSampler = sampler) {
-  if (currentTextureBindings.empty()) {
-    return;
-  }
-
-#ifdef SINEN_PLATFORM_WINDOWS
-  if (device && device->getBackendAPI() != GPUBackendAPI::D3D12) {
-#endif
-    for (auto &binding : currentTextureBindings) {
-      if (!binding.second || !binding.second->getRaw()) {
-        continue;
-      }
-      renderPass->bindFragmentSampler(
-          binding.first, {textureSampler, binding.second->getRaw()});
-    }
-    return;
-#ifdef SINEN_PLATFORM_WINDOWS
-  }
-#endif
-
-  UInt32 maxSlot = 0;
-  for (const auto &binding : currentTextureBindings) {
-    if (binding.first > maxSlot) {
-      maxSlot = binding.first;
-    }
-  }
-
-  Array<gpu::TextureSamplerBinding> textureSamplers;
-  textureSamplers.resize(maxSlot + 1);
   for (const auto &binding : currentTextureBindings) {
     if (!binding.second || !binding.second->getRaw()) {
       continue;
     }
-    textureSamplers[binding.first] = {textureSampler, binding.second->getRaw()};
+    renderPass->bindFragmentSampler(
+        binding.first, {textureSampler, binding.second->getRaw()});
   }
-  renderPass->bindFragmentSamplers(0, textureSamplers);
 }
 
 static void
@@ -1793,16 +1671,8 @@ bool Graphics::readbackTexture(const RenderTexture &srcRenderTexture,
 
   const UInt32 srcTightBytesPerRow = width * srcBytesPerPixel;
   const UInt32 dstTightBytesPerRow = width * dstBytesPerPixel;
-  const auto backend = device->getBackendAPI();
-  const bool paddedRows = backend == GPUBackendAPI::WebGPU
-#ifdef SINEN_PLATFORM_WINDOWS
-                          || backend == GPUBackendAPI::D3D12
-#endif
-      ;
-  const UInt32 downloadBytesPerRow =
-      paddedRows ? alignTo(srcTightBytesPerRow, 256) : srcTightBytesPerRow;
   const size_t dataSize = static_cast<size_t>(dstTightBytesPerRow) * height;
-  const size_t downloadSize = static_cast<size_t>(downloadBytesPerRow) * height;
+  const size_t downloadSize = static_cast<size_t>(srcTightBytesPerRow) * height;
   gpu::TransferBuffer::CreateInfo downloadInfo{};
   downloadInfo.allocator = GlobalAllocator::get();
   downloadInfo.size = static_cast<UInt32>(downloadSize);
@@ -1836,7 +1706,7 @@ bool Graphics::readbackTexture(const RenderTexture &srcRenderTexture,
   Array<UInt8> converted(EngineMemory::frame());
   converted.resize(dataSize);
   if (!copyTextureBytesWithFormatConversion(
-          mapped, converted.data(), width, height, downloadBytesPerRow,
+          mapped, converted.data(), width, height, srcTightBytesPerRow,
           dstTightBytesPerRow, srcFormat, dstFormat)) {
     downloadBuffer->unmap();
     Log::error("readbackTexture failed: unsupported texture format conversion");

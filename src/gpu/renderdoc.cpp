@@ -3,7 +3,7 @@
 #include <SDL3/SDL.h>
 #include <core/logger/log.hpp>
 
-#if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))
+#if defined(_WIN32) || defined(__linux__)
 #include <renderdoc_app.h>
 
 #if defined(_WIN32)
@@ -59,7 +59,7 @@ pRENDERDOC_GetAPI findGetAPI() {
 
 namespace sinen {
 bool RenderDoc::initialize() {
-#if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))
+#if defined(_WIN32) || defined(__linux__)
   if (api) {
     return true;
   }
@@ -81,7 +81,7 @@ bool RenderDoc::initialize() {
 }
 
 bool RenderDoc::isAvailable() {
-#if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))
+#if defined(_WIN32) || defined(__linux__)
   return api != nullptr;
 #else
   return false;
@@ -89,7 +89,7 @@ bool RenderDoc::isAvailable() {
 }
 
 bool RenderDoc::triggerCapture(UInt32 numFrames) {
-#if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))
+#if defined(_WIN32) || defined(__linux__)
   if (api && numFrames > 0) {
     if (numFrames == 1) {
       api->TriggerCapture();
@@ -103,7 +103,7 @@ bool RenderDoc::triggerCapture(UInt32 numFrames) {
 }
 
 bool RenderDoc::isFrameCapturing() {
-#if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))
+#if defined(_WIN32) || defined(__linux__)
   return api && api->IsFrameCapturing() != 0;
 #else
   return false;
@@ -111,7 +111,7 @@ bool RenderDoc::isFrameCapturing() {
 }
 
 bool RenderDoc::setCaptureFilePathTemplate(const char *path) {
-#if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))
+#if defined(_WIN32) || defined(__linux__)
   if (api && path && *path) {
     api->SetCaptureFilePathTemplate(path);
     return true;
@@ -121,7 +121,7 @@ bool RenderDoc::setCaptureFilePathTemplate(const char *path) {
 }
 
 UInt32 RenderDoc::getNumCaptures() {
-#if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))
+#if defined(_WIN32) || defined(__linux__)
   return api ? api->GetNumCaptures() : 0;
 #else
   return 0;
@@ -129,7 +129,7 @@ UInt32 RenderDoc::getNumCaptures() {
 }
 
 String RenderDoc::getCaptureFilePath(UInt32 index) {
-#if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))
+#if defined(_WIN32) || defined(__linux__)
   UInt32 length = 0;
   if (api && api->GetCapture(index, nullptr, &length, nullptr) && length > 0) {
     String path(length, '\0');

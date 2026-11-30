@@ -16,11 +16,7 @@ std::mutex gReleaseMutex;
 std::pmr::synchronized_pool_resource *gAllocator = nullptr;
 TLSFAllocator *gTlsfAllocator = nullptr;
 constexpr Size bytesPerMiB = 1024 * 1024;
-#ifdef SINEN_PLATFORM_EMSCRIPTEN
-constexpr Size defaultAllocatorSize = 128 * bytesPerMiB;
-#else
 constexpr Size defaultAllocatorSize = 256 * bytesPerMiB;
-#endif
 
 } // namespace
 

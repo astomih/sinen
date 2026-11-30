@@ -1,5 +1,4 @@
 #pragma once
-#ifndef EMSCRIPTEN
 #include <gpu/gpu_device.hpp>
 
 #include "vulkan_command.hpp"
@@ -139,5 +138,3 @@ private:
       rayTracingPipelineProperties{};
 };
 } // namespace sinen::gpu::vulkan
-
-#endif // EMSCRIPTEN

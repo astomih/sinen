@@ -1,4 +1,3 @@
-#ifndef EMSCRIPTEN
 #ifndef SINEN_VULKAN_BACKEND_HPP
 #define SINEN_VULKAN_BACKEND_HPP
 
@@ -13,5 +12,3 @@ public:
 } // namespace sinen::gpu::vulkan
 
 #endif // SINEN_VULKAN_BACKEND_HPP
-#endif // EMSCRIPTEN
-

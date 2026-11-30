@@ -1,4 +1,3 @@
-#ifndef EMSCRIPTEN
 #include "vulkan_device.hpp"
 #include "vulkan_resources.hpp"
 
@@ -255,5 +254,3 @@ VkImage Device::getSwapchainImage(uint32_t index) const {
   return swapchainImages[index];
 }
 } // namespace sinen::gpu::vulkan
-
-#endif // EMSCRIPTEN

@@ -1,16 +1,13 @@
 #define NOMINMAX
-#include "gpu/backend/d3d12/d3d12_device.hpp"
 #include "gpu/shader/shader_compiler_service.hpp"
 #include "platform/window/window_native.hpp"
 #include "script/bindings/luaapi.hpp"
 #include "script/native_module.hpp"
-#include <gpu/shader/shader_bundle.hpp>
 #include <graphics/graphics.hpp>
 #include <ocean/ocean.hpp>
 #include <platform/window/window.hpp>
 
 #include <SDL3/SDL.h>
-#include <d3d12sdklayers.h>
 #include <gtest/gtest.h>
 #include <lua.h>
 #include <lualib.h>
@@ -26,19 +23,13 @@ void registerGraphics(luau::table &);
 void registerTransform(luau::table &);
 } // namespace sinen
 namespace {
-class OceanRender : public testing::TestWithParam<GPUBackendAPI> {
+class OceanRender : public testing::Test {
 protected:
   void SetUp() override {
     ASSERT_TRUE(SDL_Init(SDL_INIT_VIDEO));
     ASSERT_TRUE(Window::initialize("Ocean render verification"));
     SDL_HideWindow(static_cast<SDL_Window *>(WindowNative::getWindow()));
-    ASSERT_TRUE(Graphics::initialize(GetParam()));
-    if (GetParam() == GPUBackendAPI::D3D12)
-      std::static_pointer_cast<gpu::d3d12::Device>(Graphics::getDevice())
-          ->getNative()
-          ->QueryInterface(IID_PPV_ARGS(&messages));
-    if (messages)
-      messages->ClearStoredMessages();
+    ASSERT_TRUE(Graphics::initialize(GPUBackendAPI::Vulkan));
     state = luaL_newstate();
     luaL_openlibs(state);
     auto sn = luau::state_view(state).get_or_create_table("sn");
@@ -62,18 +53,6 @@ protected:
       state = nullptr;
     }
     Graphics::shutdown();
-    if (messages) {
-      for (UINT64 i = 0; i < messages->GetNumStoredMessages(); ++i) {
-        SIZE_T size = 0;
-        messages->GetMessage(i, nullptr, &size);
-        std::vector<char> bytes(size);
-        auto *message = reinterpret_cast<D3D12_MESSAGE *>(bytes.data());
-        if (SUCCEEDED(messages->GetMessage(i, message, &size)) &&
-            message->Severity <= D3D12_MESSAGE_SEVERITY_ERROR)
-          ADD_FAILURE() << message->pDescription;
-      }
-    }
-    messages.Reset();
     unregisterShaderCompilerPlugin();
     nativeModuleManager().unload();
     Window::shutdown();
@@ -85,9 +64,7 @@ protected:
     const std::string source((std::istreambuf_iterator<char>(file)), {});
     CompiledShader code;
     std::string error;
-    const auto format = GetParam() == GPUBackendAPI::D3D12
-                            ? ShaderFormat::DXIL
-                            : ShaderFormat::SPIRV;
+    constexpr auto format = ShaderFormat::SPIRV;
     if (!compileShaderSource("ocean", path, source, stage, format, code,
                              error)) {
       ADD_FAILURE() << error;
@@ -97,7 +74,7 @@ protected:
     info.allocator = GlobalAllocator::get();
     info.size = code.code.size();
     info.data = code.code.data();
-    info.entrypoint = ShaderBundle::entryPointFor(stage, format);
+    info.entrypoint = "main";
     info.format = format;
     info.stage = stage;
     info.numUniformBuffers = code.numUniformBuffers;
@@ -105,11 +82,10 @@ protected:
     return Shader(Graphics::getDevice()->createShader(info));
   }
   lua_State *state = nullptr;
-  gpu::d3d12::ComPtr<ID3D12InfoQueue> messages;
 };
 } // namespace
 
-TEST_P(OceanRender, StreamsAnimatedMeshAndRendersWaterShader) {
+TEST_F(OceanRender, StreamsAnimatedMeshAndRendersWaterShader) {
   auto pipeline = makePtr<GraphicsPipeline>();
   auto vs = compile(ShaderStage::Vertex), fs = compile(ShaderStage::Fragment);
   ASSERT_NE(vs.getRaw(), nullptr);
@@ -200,12 +176,4 @@ TEST_P(OceanRender, StreamsAnimatedMeshAndRendersWaterShader) {
       ++waterPixels;
   EXPECT_GT(waterPixels, width * height / 3);
   stbi_image_free(pixels);
-  if (GetParam() == GPUBackendAPI::D3D12) {
-    std::ofstream output("ocean-preview.png", std::ios::binary);
-    output.write(static_cast<const char *>(png.data()), png.size());
-  }
 }
-
-INSTANTIATE_TEST_SUITE_P(Backends, OceanRender,
-                         testing::Values(GPUBackendAPI::D3D12,
-                                         GPUBackendAPI::Vulkan));

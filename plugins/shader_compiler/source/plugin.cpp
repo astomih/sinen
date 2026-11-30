@@ -65,9 +65,6 @@ bool validStage(uint32_t stage) {
 bool validFormat(uint32_t format) {
   switch (static_cast<sinen::ShaderFormat>(format)) {
   case sinen::ShaderFormat::SPIRV:
-  case sinen::ShaderFormat::WGSL:
-  case sinen::ShaderFormat::DXBC:
-  case sinen::ShaderFormat::DXIL:
   case sinen::ShaderFormat::SPIRV_1_3:
     return true;
   }

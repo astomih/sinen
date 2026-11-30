@@ -1,6 +1,4 @@
 #pragma once
-#ifndef EMSCRIPTEN
-
 #include <gpu/gpu_graphics_pipeline.hpp>
 #include <gpu/gpu_sampler.hpp>
 #include <gpu/gpu_texture.hpp>
@@ -31,5 +29,3 @@ VkFormat vertexElementFormatFrom(gpu::VertexElementFormat format);
 VkAttachmentLoadOp loadOpFrom(gpu::LoadOp op);
 VkAttachmentStoreOp storeOpFrom(gpu::StoreOp op);
 } // namespace sinen::gpu::vulkan::convert
-
-#endif // EMSCRIPTEN

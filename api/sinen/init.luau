@@ -347,9 +347,6 @@ export type ShaderStage = {
 export type ShaderFormat = {
 	SPIRV: ShaderFormat,
 	SPIRV_1_3: ShaderFormat,
-	WGSL: ShaderFormat,
-	DXBC: ShaderFormat,
-	DXIL: ShaderFormat,
 }
 
 --- Shader resource binding conventions:
@@ -360,15 +357,6 @@ export type ShaderFormat = {
 ---   Compute:  set 0 = read-write storage resources; set 1 = uniform buffers
 ---   Ray tracing pipeline: set 4 = acceleration structures, then storage buffers; set 5 = uniform buffers
 ---   Ray query in graphics/compute shaders: set 6 = acceleration structures
----
---- DXBC / DXIL:
----   Vertex:   t[n]/space0 = sampled textures, then storage textures, then storage buffers;
----             s[n]/space0 = samplers matching sampled-texture indices; b[n]/space1 = uniform buffers
----   Pixel:    t[n]/space2 = sampled textures, then storage textures, then storage buffers;
----             s[n]/space2 = samplers matching sampled-texture indices; b[n]/space3 = uniform buffers
----   Compute:  u[n]/space0 = read-write storage resources; b[n]/space1 = uniform buffers
----   Ray tracing pipeline: t[n]/space4 = acceleration structures; u[n]/space4 = storage buffers; b[n]/space5 = uniform buffers
----   Ray query in graphics/compute shaders: t[n]/space6 = acceleration structures
 export type Shader = {
 	new: (path: string, shaderStage: ShaderStage) -> Shader,
 	compileAndLoad: (source: string, shaderStage: ShaderStage, shaderFormat: ShaderFormat?) -> Shader,

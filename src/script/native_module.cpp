@@ -121,8 +121,6 @@ void closeLibrary(LibraryHandle handle) { dlclose(handle); }
 const char *nativeModuleExtension() {
 #if defined(_WIN32)
   return ".dll";
-#elif defined(__EMSCRIPTEN__)
-  return ".wasm";
 #elif defined(__APPLE__)
   return ".dylib";
 #else

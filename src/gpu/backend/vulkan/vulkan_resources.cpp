@@ -1,4 +1,3 @@
-#ifndef EMSCRIPTEN
 #include "vulkan_resources.hpp"
 #include "vulkan_convert.hpp"
 #include "vulkan_device.hpp"
@@ -254,5 +253,3 @@ bool RayTracingPipeline::getShaderGroupHandles(UInt32 firstGroup,
                                               dst) == VK_SUCCESS;
 }
 } // namespace sinen::gpu::vulkan
-
-#endif // EMSCRIPTEN

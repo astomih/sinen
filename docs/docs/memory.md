@@ -12,7 +12,7 @@ Sinen はアロケータのインターフェースに `std::pmr::memory_resourc
 
 ## グローバルアロケータ
 
-グローバル TLSF の初期領域は、デスクトップビルドで既定 256 MiB、Emscripten ビルドで既定 128 MiB です。デスクトップでより大きな領域が必要な場合は、起動前に `SINEN_GLOBAL_ALLOCATOR_SIZE_MB` を設定してください。
+グローバル TLSF の初期領域は、既定で 256 MiB です。より大きな領域が必要な場合は、起動前に `SINEN_GLOBAL_ALLOCATOR_SIZE_MB` を設定してください。
 
 非同期読み込みには小規模なグローバルスレッドプールを使います。ワーカースレッド数は既定で最大 4、`SINEN_THREAD_POOL_SIZE` で変更できます。
 

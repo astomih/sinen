@@ -27,11 +27,9 @@ Shader BuiltinShader::createFromBundle(const unsigned char *bundleData,
   if (!device) {
     return Shader();
   }
-  GPUBackendAPI backendAPI = device->getBackendAPI();
-  const auto format = ShaderBundle::preferredFormatFor(backendAPI);
   auto entry = ShaderBundle::select(
       StringView(reinterpret_cast<const char *>(bundleData), bundleSize), stage,
-      format);
+      ShaderFormat::SPIRV);
   if (!entry) {
     return Shader();
   }
@@ -40,7 +38,7 @@ Shader BuiltinShader::createFromBundle(const unsigned char *bundleData,
   info.allocator = allocator;
   info.size = entry->code.size();
   info.data = entry->code.data();
-  info.entrypoint = ShaderBundle::entryPointFor(entry->stage, entry->format);
+  info.entrypoint = "main";
   info.format = entry->format;
   info.stage = entry->stage;
   info.numSamplers = entry->numSamplers;

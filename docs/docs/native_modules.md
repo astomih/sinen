@@ -1,6 +1,6 @@
 # ネイティブ Lua モジュール
 
-Sinen は実行中の Luau VM にネイティブモジュールを読み込み、モジュールの登録関数へ `lua_State*` を渡せます。Windows では DLL、Emscripten では dynamic linking の side module としてビルドした Wasm を使用します。
+Sinen は実行中の Luau VM にネイティブモジュールを読み込み、モジュールの登録関数へ `lua_State*` を渡せます。Windows では DLL、Android では共有ライブラリ（`.so`）を使用します。
 
 ネイティブモジュールはプロセス内で任意のコードを実行できます。信頼できるモジュールだけをロードしてください。
 
@@ -45,7 +45,7 @@ Sinen と同じ CMake ビルド内では、用意されたヘルパーを使え�
 sinen_add_lua_module(my_native_module my_native_module.cpp)
 ```
 
-Windows では `my_native_module.dll` が生成され、同じ Luau リビジョンへリンクされます。Emscripten では `-sSIDE_MODULE=1` を指定した `my_native_module.wasm` が生成されます。Sinen 本体には `-sMAIN_MODULE=2` が設定され、保持された Lua C API export から side module の import を解決します。
+Windows では `my_native_module.dll` が生成され、同じ Luau リビジョンへリンクされます。
 
 モジュールと Sinen 本体は、同じソースツリーの Luau ヘッダー・ライブラリ、および互換性のあるコンパイラ設定でビルドしてください。
 
@@ -62,7 +62,7 @@ local nativeModule = require("@sinen/plugin/my_native_module")
 print(nativeModule.hello())
 ```
 
-拡張子を省略すると、Windows では `.dll`、Emscripten では `.wasm` など、プラットフォームの拡張子が自動で補われます。プラグイン名にはディレクトリ区切りや絶対パスを指定できません。Android では `loadPlugin("shader_compiler")` が APK 内の `libshader_compiler.so` をアプリのリンカー名前空間からロードします。それ以外の環境ではプロセスのカレントディレクトリ直下からロードされます。プラグインのモジュールテーブルは `SINEN_LUA_PLUGIN_REGISTRY_PREFIX` と同じプラグイン名を組み合わせたキーへ登録してください。ロード後は `require("@sinen/plugin/<プラグイン名>")` で取得できます。Wasm ファイルは、事前ロードまたは JavaScript からの書き込みによって Emscripten の仮想ファイルシステム上に配置してからロードしてください。
+拡張子を省略すると、Windows では `.dll`、Android では `.so` など、プラットフォームの拡張子が自動で補われます。プラグイン名にはディレクトリ区切りや絶対パスを指定できません。Android では `loadPlugin("shader_compiler")` が APK 内の `libshader_compiler.so` をアプリのリンカー名前空間からロードします。それ以外の環境ではプロセスのカレントディレクトリ直下からロードされます。プラグインのモジュールテーブルは `SINEN_LUA_PLUGIN_REGISTRY_PREFIX` と同じプラグイン名を組み合わせたキーへ登録してください。ロード後は `require("@sinen/plugin/<プラグイン名>")` で取得できます。
 
 C++ からは `sinen::Script::load_plugin(name)` を使用できます。失敗理由は `sinen::Script::getPluginError()` で取得できます。同じプラグインを再度指定した場合は既にロード済みとして成功します。従来の `loadNativeModule` は互換エイリアスとして残り、同じ検索規則が適用されます。
 
@@ -95,7 +95,7 @@ Phillips / JONSWAP の FFT 風浪と独立したうねり、水平変位、法�
 
 ## shader_compiler
 
-`SINEN_PLUGIN_SHADER_COMPILER=ON` で構成すると、Slang と ShaderCompiler 実装を含む `shader_compiler` プラグインをビルドします。ネイティブビルドではデフォルトで `ON` ですが、Emscriptenでは強制的に `OFF` になります。Slang はSinen本体にはリンクされません。
+`--sinen_shader_compiler=y` で構成すると、Slang と ShaderCompiler 実装を含む `shader_compiler` プラグインをビルドします。デフォルトで有効です。Slang はSinen本体にはリンクされません。
 
 ```luau
 local sn = require("@sinen")

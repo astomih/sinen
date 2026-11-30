@@ -1,6 +1,8 @@
 #include <graphics/model/model.hpp>
 #include <core/logger/log.hpp>
 #include <math/math.hpp>
+#include <algorithm>
+#include <cmath>
 namespace sinen {
 void SkeletalAnimation::load(const Node &root, float ticksPerSecond,
                              float duration,
@@ -12,20 +14,24 @@ void SkeletalAnimation::load(const Node &root, float ticksPerSecond,
   this->nodeAnimMap = nodeAnimationMap;
 }
 void SkeletalAnimation::update(float timeInSeconds) {
+  if (!owner || duration <= 0.0f)
+    return;
   float ticksPerSecond =
       this->ticksPerSecond != 0 ? this->ticksPerSecond : 25.0f;
   float timeInTicks = timeInSeconds * ticksPerSecond;
-  float animationTime = Math::fmod(timeInTicks, duration);
+  float animationTime = std::fmod(timeInTicks, duration);
+  if (animationTime < 0.0f)
+    animationTime += duration;
 
   readNodeHierarchy(animationTime, root, Mat4(1.0f));
 }
 void SkeletalAnimation::readNodeHierarchy(float animTime, const Node &node,
                                           const Mat4 &parentTransform) {
-  String nodeName = node.name;
-
+  const auto &nodeName = node.name;
   auto nodeTransform = node.transformation;
-  if (nodeAnimMap.contains(nodeName)) {
-    nodeTransform = interpolateTransform(nodeAnimMap[nodeName], animTime);
+  if (const auto channel = nodeAnimMap.find(nodeName);
+      channel != nodeAnimMap.end()) {
+    nodeTransform = interpolateTransform(channel->second, animTime);
   }
 
   auto globalTransform = parentTransform * nodeTransform;
@@ -42,14 +48,18 @@ void SkeletalAnimation::readNodeHierarchy(float animTime, const Node &node,
   }
 }
 
-uint32_t getIndex(float time, const Array<float> &keys) {
-  auto count = keys.size();
-  for (uint32_t i = 0; i < count - 1; ++i) {
-    if (time < keys[i + 1]) {
-      return i;
-    }
-  }
-  return count - 1;
+static size_t getIndex(float time, const Array<float> &keys) {
+  const auto after =
+      std::upper_bound(keys.begin() + 1, keys.end() - 1, time);
+  return static_cast<size_t>(after - keys.begin() - 1);
+}
+
+static float keyBlend(float time, const Array<float> &times, size_t index) {
+  const auto start = times[index];
+  const auto duration = times[index + 1] - start;
+  return duration > 0.0f
+             ? std::clamp((time - start) / duration, 0.0f, 1.0f)
+             : 0.0f;
 }
 
 Vec3 interpolateVector3(const Array<Vec3> &keys, const Array<float> &keyTimes,
@@ -65,8 +75,8 @@ Vec3 interpolateVector3(const Array<Vec3> &keys, const Array<float> &keyTimes,
     return keys[0];
   }
 
-  uint32_t i = getIndex(time, keyTimes);
-  float t = float((time - keyTimes[i]) / (keyTimes[i + 1] - keyTimes[i]));
+  const auto i = getIndex(time, keyTimes);
+  const auto t = keyBlend(time, keyTimes, i);
   auto k0 = keys[i];
   auto k1 = keys[i + 1];
   return Vec3::lerp(k0, k1, t);
@@ -81,8 +91,8 @@ Quat interpolateQuat(const Array<Quat> &keys, const Array<float> &keyTimes,
     return keys[0];
   }
 
-  uint32_t i = getIndex(time, keyTimes);
-  float t = float((time - keyTimes[i]) / (keyTimes[i + 1] - keyTimes[i]));
+  const auto i = getIndex(time, keyTimes);
+  const auto t = keyBlend(time, keyTimes, i);
   auto k0 = keys[i];
   auto k1 = keys[i + 1];
   auto q = Quat::slerp(k0, k1, t);
@@ -107,7 +117,7 @@ Mat4 SkeletalAnimation::interpolateTransform(const NodeAnimation &channel,
   return m;
 }
 Array<Mat4> SkeletalAnimation::getFinalBoneMatrices() const {
-  Array<Mat4> result(finalBoneMatrices.size(), Mat4(1.0f));
+  Array<Mat4> result(owner->getBoneMap().size(), Mat4(1.0f));
   for (const auto &[name, mat] : finalBoneMatrices) {
     auto boneIt = owner->getBoneMap().find(name);
     if (boneIt != owner->getBoneMap().end()) {

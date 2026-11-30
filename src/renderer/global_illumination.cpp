@@ -307,7 +307,7 @@ bool GlobalIllumination::initializeRealtime(const Vec3 &lo, const Vec3 &hi,
                                             UInt32 bounces) {
   const auto device = Graphics::getDevice();
   const Vec3 extent = hi - lo;
-  if (!device || device->getBackendAPI() == GPUBackendAPI::SDLGPU ||
+  if (!device ||
       !finite(lo) || !finite(hi) || !finite(extent) || extent.x <= epsilon ||
       extent.y <= epsilon || extent.z <= epsilon || nx < 2 || ny < 2 ||
       nz < 2 || nx > 32 || ny > 32 || nz > 32 || bounces < 1 || bounces > 4)

@@ -1,4 +1,3 @@
-#ifndef EMSCRIPTEN
 #include "vulkan_command.hpp"
 #include "vulkan_convert.hpp"
 #include "vulkan_device.hpp"
@@ -754,5 +753,3 @@ void RayTracingPass::dispatchRays(
                     &callableRegion, width, height, depth);
 }
 } // namespace sinen::gpu::vulkan
-
-#endif // EMSCRIPTEN

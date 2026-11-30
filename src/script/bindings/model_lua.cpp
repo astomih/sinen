@@ -41,6 +41,10 @@ static int lModelNew(lua_State *L) {
     lua_getfield(L, 2, "staticScene");
     options.staticScene = lua_toboolean(L, -1);
     lua_pop(L, 1);
+    lua_getfield(L, 2, "animationPath");
+    if (!lua_isnil(L, -1))
+      options.animationPath = luaL_checkstring(L, -1);
+    lua_pop(L, 1);
   }
   auto model = makePtr<Model>();
   if (lua_isstring(L, 1)) {
@@ -110,6 +114,11 @@ static auto lModelUpdate(Ptr<Model> &m, float dt) {
   m->update(dt);
   return;
 }
+static int lModelPlayAnimation(lua_State *L) {
+  const char *name = luaL_checkstring(L, 2);
+  lua_pushboolean(L, udPtr<Model>(L, 1)->playAnimation(name));
+  return 1;
+}
 static int lModelHasTexture(lua_State *L) {
   auto &m = udPtr<Model>(L, 1);
   auto k = static_cast<TextureKey>(luaL_checkinteger(L, 2));
@@ -139,6 +148,7 @@ void registerModel(luau::table &sn) {
   model.raw_method<lModelGetTriangleCount>("getTriangleCount");
   model.method<lModelGetBoneUniformBuffer>("getBoneUniformBuffer");
   model.method<lModelPlay>("play");
+  model.raw_method<lModelPlayAnimation>("playAnimation");
   model.method<lModelUpdate>("update");
   model.raw_method<lModelHasTexture>("hasTexture");
   model.raw_method<lModelGetTexture>("getTexture");

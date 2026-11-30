@@ -20,12 +20,7 @@ String Script::getBaseDirectory() { return "."; }
 
 namespace {
 sinen::String testVideoPath(sinen::StringView name) {
-#ifdef EMSCRIPTEN
-  // Emscripten supports the virtual filesystem, but not the user:// scheme.
-  return sinen::String("/") + sinen::String(name);
-#else
   return sinen::String("user://") + sinen::String(name);
-#endif
 }
 
 class VideoTests : public testing::Test {
@@ -62,7 +57,6 @@ struct Demux {
   }
 };
 
-#ifndef EMSCRIPTEN
 struct Decoder {
   ISVCDecoder *decoder = nullptr;
   Decoder() { WelsCreateDecoder(&decoder); }
@@ -73,7 +67,6 @@ struct Decoder {
     }
   }
 };
-#endif
 
 void appendNal(std::vector<unsigned char> &out, const void *data, size_t size) {
   out.insert(out.end(), {0, 0, 0, 1});
@@ -121,13 +114,11 @@ TEST_F(VideoTests, WritesH264WithExactTimingAndAllPixelFormats) {
   EXPECT_EQ(track.sample_count, frameCount);
   EXPECT_EQ(track.duration_lo, frameCount);
 
-#ifndef EMSCRIPTEN
   Decoder decoder;
   ASSERT_NE(decoder.decoder, nullptr);
   SDecodingParam params{};
   params.sVideoProperty.eVideoBsType = VIDEO_BITSTREAM_AVC;
   ASSERT_EQ(decoder.decoder->Initialize(&params), 0);
-#endif
   std::vector<unsigned char> annexB;
   int size = 0;
   const void *sps = MP4D_read_sps(&file.mp4, 0, 0, &size);
@@ -155,7 +146,6 @@ TEST_F(VideoTests, WritesH264WithExactTimingAndAllPixelFormats) {
       appendNal(annexB, sample + pos, nalSize);
       pos += nalSize;
     }
-#ifndef EMSCRIPTEN
     unsigned char *planes[3]{};
     SBufferInfo decoded{};
     ASSERT_EQ(
@@ -169,7 +159,6 @@ TEST_F(VideoTests, WritesH264WithExactTimingAndAllPixelFormats) {
     EXPECT_NEAR(planes[0][0], 82, 5);
     EXPECT_NEAR(planes[1][0], 90, 5);
     EXPECT_NEAR(planes[2][0], 240, 5);
-#endif
     annexB.clear();
   }
 }

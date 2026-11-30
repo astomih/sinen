@@ -42,6 +42,9 @@ public:
                  const Transform &transform);
 
 private:
+  void drawModelPart(Render3DPass &pass, const Model &model,
+                     const Transform &transform, const Buffer *skinnedWorld);
+
   Environment environment;
   Light light = PointLight(Vec3(1.0f, 1.0f, 1.0f));
   std::optional<Light> fillLight;
@@ -52,6 +55,8 @@ private:
   float giIntensity = 1.0f;
   Ptr<GraphicsPipeline> directPipeline;
   Ptr<GraphicsPipeline> iblPipeline;
+  Ptr<GraphicsPipeline> skinnedDirectPipeline;
+  Ptr<GraphicsPipeline> skinnedIblPipeline;
   Ptr<Texture> white;
   Ptr<Texture> black;
   Ptr<Texture> defaultMetallicRoughness;

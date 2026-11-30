@@ -1,4 +1,3 @@
-#ifndef EMSCRIPTEN
 #include "vulkan_convert.hpp"
 #include "vulkan_device.hpp"
 
@@ -368,7 +367,7 @@ void Device::pickPhysicalDevice() {
 void Device::createLogicalDevice() {
   if (physicalDevice == VK_NULL_HANDLE) {
     SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                 "Vulkan: no suitable SDL_GPU-compatible device found");
+                 "Vulkan: no suitable device found");
     return;
   }
 
@@ -537,5 +536,3 @@ void Device::createCommandPool() {
   }
 }
 } // namespace sinen::gpu::vulkan
-
-#endif // EMSCRIPTEN

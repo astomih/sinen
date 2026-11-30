@@ -1,8 +1,4 @@
-#ifdef SINEN_TARGET_WEBGPU
-[[vk::binding(0, 2)]] SamplerCube sky : register(t0, space2) : register(s1, space2);
-#else
 [[vk::binding(0, 2)]] SamplerCube sky : register(t0, space2) : register(s0, space2);
-#endif
 
 struct Input { float4 position : SV_Position; float3 direction : TEXCOORD0; };
 [shader("fragment")]

@@ -22,11 +22,11 @@ public:
   Hashmap<String, NodeAnimation> nodeAnimMap;
   Array<SkinnedVertex> skinnedVertices;
   Mat4 globalInverseTransform;
-  float ticksPerSecond;
-  float duration;
+  float ticksPerSecond = 0.0f;
+  float duration = 0.0f;
   Node root;
   Hashmap<String, Mat4> finalBoneMatrices;
-  class Model *owner;
+  class Model *owner = nullptr;
 };
 } // namespace sinen
 #endif

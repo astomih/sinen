@@ -66,6 +66,11 @@ local sourceTasks: { SourceTask } = {
 		stage = sn.ShaderStage.Vertex,
 	},
 	{
+		src = "renderer_skinned.slang",
+		out = "renderer_skinned.vert",
+		stage = sn.ShaderStage.Vertex,
+	},
+	{
 		src = "renderer_pbr.slang",
 		out = "renderer_pbr.frag",
 		stage = sn.ShaderStage.Fragment,
@@ -90,12 +95,6 @@ local function formatName(format: any): string
 		return "SPIR-V"
 	elseif format == sn.ShaderFormat.SPIRV_1_3 then
 		return "SPIR-V 1.3"
-	elseif format == sn.ShaderFormat.WGSL then
-		return "WGSL"
-	elseif format == sn.ShaderFormat.DXIL then
-		return "DXIL"
-	elseif format == sn.ShaderFormat.DXBC then
-		return "DXBC"
 	end
 	return "Unknown"
 end
@@ -155,8 +154,6 @@ local function addBundleTask(task: SourceTask)
 	local entries = {
 		compileTask(task, sn.ShaderFormat.SPIRV),
 		compileTask(task, sn.ShaderFormat.SPIRV_1_3),
-		compileTask(task, sn.ShaderFormat.WGSL),
-		compileTask(task, sn.ShaderFormat.DXIL),
 	}
 	table.insert(tasks, {
 		out = task.out .. ".snb",

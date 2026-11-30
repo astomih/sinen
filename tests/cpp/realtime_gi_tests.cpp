@@ -1,9 +1,7 @@
 #define NOMINMAX
-#include "gpu/backend/d3d12/d3d12_device.hpp"
 #include "platform/window/window_native.hpp"
 #include <SDL3/SDL.h>
 #include <cstring>
-#include <d3d12sdklayers.h>
 #include <filesystem>
 #include <fstream>
 #include <graphics/graphics.hpp>
@@ -17,46 +15,27 @@
 
 using namespace sinen;
 namespace {
-class RealtimeGITests : public testing::TestWithParam<GPUBackendAPI> {
+class RealtimeGITests : public testing::Test {
 protected:
   void SetUp() override {
     ASSERT_TRUE(SDL_Init(SDL_INIT_VIDEO));
     ASSERT_TRUE(Window::initialize("Sinen real-time GI test"));
     SDL_HideWindow(static_cast<SDL_Window *>(WindowNative::getWindow()));
-    ASSERT_TRUE(Graphics::initialize(GetParam()));
+    ASSERT_TRUE(Graphics::initialize(GPUBackendAPI::Vulkan));
     device = Graphics::getDevice();
-    if (GetParam() == GPUBackendAPI::D3D12)
-      std::static_pointer_cast<gpu::d3d12::Device>(device)
-          ->getNative()
-          ->QueryInterface(IID_PPV_ARGS(&messages));
-    if (messages)
-      messages->ClearStoredMessages();
   }
   void TearDown() override {
     if (device)
       device->waitForGpuIdle();
     Graphics::shutdown();
-    if (messages)
-      for (UINT64 i = 0; i < messages->GetNumStoredMessages(); ++i) {
-        SIZE_T size = 0;
-        messages->GetMessage(i, nullptr, &size);
-        std::vector<char> data(size);
-        auto *message = reinterpret_cast<D3D12_MESSAGE *>(data.data());
-        if (SUCCEEDED(messages->GetMessage(i, message, &size)) &&
-            message->Severity <= D3D12_MESSAGE_SEVERITY_ERROR)
-          ADD_FAILURE() << message->pDescription;
-      }
     device.reset();
-    messages.Reset();
     Window::shutdown();
     SDL_Quit();
   }
   Vec3 readMean(const GlobalIllumination &gi) {
     auto texture = gi.getTexture()->getRaw();
     const auto info = texture->getCreateInfo();
-    const UInt32 row = GetParam() == GPUBackendAPI::Vulkan
-                           ? info.width * 16
-                           : (info.width * 16 + 255) & ~255u;
+    const UInt32 row = info.width * 16;
     auto download = device->createTransferBuffer(
         {GlobalAllocator::get(), gpu::TransferBufferUsage::Download,
          row * info.height});
@@ -94,11 +73,10 @@ protected:
     return model;
   }
   Ptr<gpu::Device> device;
-  gpu::d3d12::ComPtr<ID3D12InfoQueue> messages;
 };
 } // namespace
 
-TEST_P(RealtimeGITests, UpdatesSkyOnGpuWithoutReinitializingTheVolume) {
+TEST_F(RealtimeGITests, UpdatesSkyOnGpuWithoutReinitializingTheVolume) {
   GlobalIllumination gi;
   EXPECT_FALSE(gi.initializeRealtime(Vec3(1), Vec3(-1)));
   EXPECT_FALSE(gi.initializeRealtime(Vec3(-1), Vec3(1), 1));
@@ -123,7 +101,7 @@ TEST_P(RealtimeGITests, UpdatesSkyOnGpuWithoutReinitializingTheVolume) {
   EXPECT_FALSE(gi.update());
 }
 
-TEST_P(RealtimeGITests, MovingGeometryChangesEmissionAndOcclusionNextFrame) {
+TEST_F(RealtimeGITests, MovingGeometryChangesEmissionAndOcclusionNextFrame) {
   GlobalIllumination gi;
   gi.setSkyColor(Color(0, 0, 1, 1));
   auto model = box();
@@ -143,7 +121,7 @@ TEST_P(RealtimeGITests, MovingGeometryChangesEmissionAndOcclusionNextFrame) {
   EXPECT_GT(outside.z, 2.5f);
 }
 
-TEST_P(RealtimeGITests, MovingLightChangesReflectedLightAndShadows) {
+TEST_F(RealtimeGITests, MovingLightChangesReflectedLightAndShadows) {
   GlobalIllumination gi;
   gi.addModel(box(), Transform{});
   gi.setLight(PointLight(Vec3(0), 1));
@@ -157,7 +135,7 @@ TEST_P(RealtimeGITests, MovingLightChangesReflectedLightAndShadows) {
   EXPECT_LT(outside.x, inside.x * 0.01f);
 }
 
-TEST_P(RealtimeGITests, BlendsHistoryAndCanRespondImmediately) {
+TEST_F(RealtimeGITests, BlendsHistoryAndCanRespondImmediately) {
   GlobalIllumination gi;
   ASSERT_TRUE(gi.initializeRealtime(Vec3(-1), Vec3(1), 2, 2, 2));
   ASSERT_TRUE(gi.update());
@@ -172,7 +150,7 @@ TEST_P(RealtimeGITests, BlendsHistoryAndCanRespondImmediately) {
   EXPECT_GT(immediate.x, smoothed.x * 1.8f);
 }
 
-TEST_P(RealtimeGITests, RejectsInvalidGpuBufferTextureCopies) {
+TEST_F(RealtimeGITests, RejectsInvalidGpuBufferTextureCopies) {
   auto buffer = device->createBuffer(
       {GlobalAllocator::get(), gpu::BufferUsage::Storage, 512});
   auto texture = Texture::create(2, 2);
@@ -193,7 +171,7 @@ TEST_P(RealtimeGITests, RejectsInvalidGpuBufferTextureCopies) {
   device->submitCommandBuffer(commands);
 }
 
-TEST_P(RealtimeGITests, ImportedProxyPreservesEveryVertexColor) {
+TEST_F(RealtimeGITests, ImportedProxyPreservesEveryVertexColor) {
   constexpr char source[] =
       "ply\nformat ascii 1.0\nelement vertex 3\n"
       "property float x\nproperty float y\nproperty float z\n"
@@ -224,7 +202,7 @@ TEST_P(RealtimeGITests, ImportedProxyPreservesEveryVertexColor) {
   }
 }
 
-TEST_P(RealtimeGITests, PbrAlphaCutoffDiscardsTransparentSurfaces) {
+TEST_F(RealtimeGITests, PbrAlphaCutoffDiscardsTransparentSurfaces) {
   Graphics::setMSAASampleCount(1);
   MeshBuilder builder;
   builder.addBox(Vec3(1));
@@ -270,17 +248,7 @@ TEST_P(RealtimeGITests, PbrAlphaCutoffDiscardsTransparentSurfaces) {
   EXPECT_LT(red[1], 5);
 }
 
-const GPUBackendAPI giTestBackends[] = {GPUBackendAPI::D3D12,
-                                        GPUBackendAPI::Vulkan
-#ifdef SINEN_ENABLE_WEBGPU
-                                        ,
-                                        GPUBackendAPI::WebGPU
-#endif
-};
-INSTANTIATE_TEST_SUITE_P(Backends, RealtimeGITests,
-                         testing::ValuesIn(giTestBackends));
-
-TEST_P(RealtimeGITests,
+TEST_F(RealtimeGITests,
        ImportsAllMaterialsAndRepeatedNodesWithWorldTransforms) {
   constexpr char source[] =
       R"gltf({"asset":{"version":"2.0"},"buffers":[{"byteLength":42,"uri":"data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAAAABAAIA"}],"bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36},{"buffer":0,"byteOffset":36,"byteLength":6}],"accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[1,1,0]},{"bufferView":1,"componentType":5123,"count":3,"type":"SCALAR"}],"materials":[{"name":"red","pbrMetallicRoughness":{"baseColorFactor":[1,0,0,1],"metallicFactor":0.25,"roughnessFactor":0.75}},{"name":"green","pbrMetallicRoughness":{"baseColorFactor":[0,1,0,1]}}],"meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1,"material":0}]},{"primitives":[{"attributes":{"POSITION":0},"indices":1,"material":1}]}],"nodes":[{"translation":[2,3,4],"children":[1,2,3]},{"mesh":0},{"mesh":1,"translation":[2,0,0],"scale":[-1,2,1]},{"mesh":0,"translation":[4,0,0]}],"scenes":[{"nodes":[0]}],"scene":0})gltf";
@@ -335,7 +303,7 @@ TEST_P(RealtimeGITests,
   EXPECT_EQ(model.getTriangleCount(), 12u);
 }
 
-TEST_P(RealtimeGITests, LoadsSharedExternalDdsAndDrawsEveryMaterial) {
+TEST_F(RealtimeGITests, LoadsSharedExternalDdsAndDrawsEveryMaterial) {
   const auto directory =
       std::filesystem::path(SDL_GetBasePath()) / "model-import-fixture";
   std::filesystem::create_directories(directory / "Textures");

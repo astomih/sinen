@@ -45,8 +45,6 @@ def analyze(directory, sample_count):
             zones.setdefault(name, [0.0] * len(frames))[index] += event["duration"] / 1e6
             counts[name] = counts.get(name, 0) + 1
     without_waits = [frame["duration"] / 1e6 - zones.get("GPU submit", [0] * sample_count)[index] - zones.get("GPU wait idle", [0] * sample_count)[index] for index, frame in enumerate(frames)]
-    # Async D3D12 moves pacing to frame-slot reuse; keep its wait separate from
-    # the actual command reset, object retirement and draw work in beginFrame.
     without_pacing = [value - zones.get("GPU frame slot wait", [0] * sample_count)[index] for index, value in enumerate(without_waits)]
     result = {"sample_frames": len(frames),
               "frame_interval_ms": stats([(starts[index + 1] - starts[index]) / 1e6 for index in range(len(starts) - 1)]),

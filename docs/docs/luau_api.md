@@ -117,7 +117,22 @@ function fileDropped(file: sn.ExternalFile)
 end
 ```
 
-`ExternalFile` は `Texture.new`、`Model.new`、`Sound.new`、`Font.new` に直接渡せます。`read()` で読み取り専用の `Buffer` を取得することもできます。モデルは選択されていない隣接ファイルを読み込まないため、外部ファイルを参照する `.gltf` ではなく、自己完結した `.glb` または埋め込みデータを使用してください。
+`ExternalFile` は `Texture.new`、`Model.new`、`Sound.new`、`Font.new` に直接渡せます。`read()` で読み取り専用の `Buffer` を取得することもできます。外部モデルを読み込む場合は、参照データを同梱した `.glb` や `.vrm` を使用してください。
+
+`Model.new` はアセットパス、`ExternalFile`、`Buffer` から VRM 0.x / 1.0 を読み込めます。初期姿勢と埋め込みテクスチャを使い、glTF の PBR マテリアルで描画します。
+
+VRM に骨格アニメーションを適用するには、VRM と同じノード名とローカル座標系に変換したアニメーションを GLB として用意し、`animationPath` にアセットパスを指定します。読み込み完了後に `playAnimation` で名前付きクリップを先頭から再生し、`update` にデルタ秒を渡してループを進めます。指定した名前が見つからない場合、`playAnimation` は `false` を返します。
+
+```luau
+local model = sn.Model.new("avatar.vrm", { animationPath = "avatar_animations.glb" })
+local renderer = sn.PBRRenderer.new()
+-- ready() で呼び出す
+model:playAnimation("Idle_Loop")
+-- update() で呼び出す
+model:update(sn.Time.delta())
+-- 3D パス内で呼び出す
+renderer:drawModel(pass, model, transform)
+```
 
 ## レイトレーシング対応確認
 
@@ -171,42 +186,6 @@ RaytracingAccelerationStructure scene;
 RWByteAddressBuffer outputPixels;
 ```
 
-### DXBC / DXIL
-
-頂点シェーダー:
-
-- `t[n], space0`: サンプリングされたテクスチャ、続いてストレージテクスチャ、続いてストレージバッファ
-- `s[n], space0`: サンプリングされたテクスチャに対応するインデックスのサンプラー
-- `b[n], space1`: 均一バッファ
-
-ピクセルシェーダー:
-
-- `t[n], space2`: サンプリングされたテクスチャ、続いてストレージテクスチャ、続いてストレージバッファ
-- `s[n], space2`: サンプリングされたテクスチャに対応するインデックスのサンプラー
-- `b[n], space3`: 均一バッファ
-
-Compute シェーダー:
-
-- `u[n], space0`: ストレージバッファ
-- `b[n], space1`: 均一バッファ
-
-Ray tracing pipeline シェーダー:
-
-- `t[n], space4`: アクセラレーション構造
-- `u[n], space4`: ストレージバッファ
-- `b[n], space5`: 均一バッファ
-
-Graphics / compute シェーダー内の Ray query:
-
-- `t[n], space6`: アクセラレーション構造
-
-例:
-
-```hlsl
-RaytracingAccelerationStructure scene : register(t0, space6);
-RWByteAddressBuffer outputPixels : register(u0, space0);
-```
-
 ## 即時モード GUI
 
 `sn.Gui` は小さな immediate-mode GUI レイヤーです。`draw()` から毎フレーム widget を呼ぶと、その場で描画され、新しい入力状態が戻り値で返ります。
@@ -241,8 +220,6 @@ end
 `sn.VideoWriter` は、出力先の拡張子が `.mp4` の場合（大文字・小文字を区別しません）、OpenH264 と minimp4 を使って H.264/MP4 を書き出します。それ以外は従来の AVI/MJPEG 形式です。MP4 は偶数の幅・高さ、最大 3840×2160、1〜60 FPS に対応します。`addFrame` は RGB8/RGBA8/BGR8/BGRA8、行ストライド、1〜100 の画質指定に対応し、アルファ値は無視します。`close` でファイルを確定し、戻り値を確認してください。MP4 は映像のみで、音声は含みません。
 
 `addEncodedFrame` は AVI 向けの JPEG フレーム専用です。`sn.VideoReader` は現在 AVI/MJPEG のみ対応しています。MP4 の再生には外部プレイヤーを使用してください。
-
-Emscripten でもシングルスレッドの MP4 エンコードに対応します。出力先は仮想ファイルシステム上のパス（例: `/capture.mp4`）を使ってください。Emscripten では `user://` スキームは使用できません。
 
 ```luau
 local writer = sn.VideoWriter.new()

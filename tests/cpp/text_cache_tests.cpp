@@ -1,5 +1,4 @@
 #define NOMINMAX
-#include "gpu/backend/d3d12/d3d12_device.hpp"
 #include "graphics/text_model_cache.hpp"
 #include "platform/window/window_native.hpp"
 
@@ -10,7 +9,6 @@
 #include <platform/window/window.hpp>
 
 #include <SDL3/SDL.h>
-#include <d3d12sdklayers.h>
 #include <gtest/gtest.h>
 #include <stb_image.h>
 
@@ -24,39 +22,19 @@ protected:
     ASSERT_TRUE(SDL_Init(SDL_INIT_VIDEO));
     ASSERT_TRUE(Window::initialize("Sinen text cache test"));
     SDL_HideWindow(static_cast<SDL_Window *>(WindowNative::getWindow()));
-    ASSERT_TRUE(Graphics::initialize(GPUBackendAPI::D3D12));
+    ASSERT_TRUE(Graphics::initialize(GPUBackendAPI::Vulkan));
     device = Graphics::getDevice();
-    std::static_pointer_cast<gpu::d3d12::Device>(device)
-        ->getNative()
-        ->QueryInterface(IID_PPV_ARGS(&messages));
-    if (messages) {
-      messages->ClearStoredMessages();
-    }
   }
   void TearDown() override {
     if (device) {
       device->waitForGpuIdle();
     }
     Graphics::shutdown();
-    if (messages) {
-      for (UINT64 i = 0; i < messages->GetNumStoredMessages(); ++i) {
-        SIZE_T size = 0;
-        messages->GetMessage(i, nullptr, &size);
-        std::vector<char> data(size);
-        auto *message = reinterpret_cast<D3D12_MESSAGE *>(data.data());
-        if (SUCCEEDED(messages->GetMessage(i, message, &size)) &&
-            message->Severity <= D3D12_MESSAGE_SEVERITY_ERROR) {
-          ADD_FAILURE() << message->pDescription;
-        }
-      }
-    }
     device.reset();
-    messages.Reset();
     Window::shutdown();
     SDL_Quit();
   }
   Ptr<gpu::Device> device;
-  gpu::d3d12::ComPtr<ID3D12InfoQueue> messages;
 };
 } // namespace
 
@@ -149,31 +127,18 @@ TEST_F(TextCacheTests, FontAtlasIsRebuiltForAReplacementDevice) {
   const auto before = font->makeTextDrawData("same text");
   ASSERT_TRUE(before.valid);
   Graphics::shutdown();
-  ASSERT_TRUE(Graphics::initialize(GPUBackendAPI::D3D12));
+  ASSERT_TRUE(Graphics::initialize(GPUBackendAPI::Vulkan));
   const auto after = font->makeTextDrawData("same text");
   ASSERT_TRUE(after.valid);
   EXPECT_NE(before.mesh.data(), after.mesh.data());
   EXPECT_NE(before.texture->getRaw(), after.texture->getRaw());
-  Graphics::getDevice()->waitForGpuIdle();
-  // Exercise the portable text-cache fallback and the same resource teardown
-  // order used by backend switching: unload scene/font resources first.
-  for (const auto api : {GPUBackendAPI::Vulkan, GPUBackendAPI::D3D12}) {
-    font->unload();
-    Graphics::shutdown();
-    ASSERT_TRUE(Graphics::initialize(api));
-    ASSERT_TRUE(font->load(12, FontMethod::Bitmap));
-    {
-      const auto text = font->makeTextDrawData("backend switch");
-      ASSERT_TRUE(text.valid);
-      auto current = Graphics::getDevice();
-      auto commands = current->acquireCommandBuffer({GlobalAllocator::get()});
-      TextModelCache cache;
-      const auto model = cache.acquire(text.mesh, commands);
-      EXPECT_NE(model->vertexBuffer, nullptr);
-      current->submitCommandBuffer(commands);
-      current->waitForGpuIdle();
-    }
-  }
+  auto current = Graphics::getDevice();
+  auto commands = current->acquireCommandBuffer({GlobalAllocator::get()});
+  TextModelCache cache;
+  const auto model = cache.acquire(after.mesh, commands);
+  EXPECT_NE(model->vertexBuffer, nullptr);
+  current->submitCommandBuffer(commands);
+  current->waitForGpuIdle();
 }
 
 TEST_F(TextCacheTests, StreamedAndCachedTextMatchThroughMsaaResizeAndReadback) {

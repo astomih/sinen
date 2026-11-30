@@ -29,7 +29,7 @@ TEST(ShaderBundle, PacksBinaryV2WithReflection) {
   const char code[] = {'s', 'h', 'a', 'd', 'e', 'r', '\0', 'x'};
   ShaderBundle::PackEntry source;
   source.stage = ShaderStage::Fragment;
-  source.format = ShaderFormat::DXIL;
+  source.format = ShaderFormat::SPIRV;
   source.data = code;
   source.size = sizeof(code);
   source.numSamplers = 2;
@@ -51,7 +51,7 @@ TEST(ShaderBundle, PacksBinaryV2WithReflection) {
 
   auto selected =
       ShaderBundle::select(StringView(bundle.data(), bundle.size()),
-                           ShaderStage::Fragment, ShaderFormat::DXIL);
+                           ShaderStage::Fragment, ShaderFormat::SPIRV);
   ASSERT_TRUE(selected.has_value());
   EXPECT_EQ(selected->code, Array<char>(std::begin(code), std::end(code)));
   EXPECT_EQ(selected->numSamplers, 2u);
@@ -92,6 +92,11 @@ TEST(ShaderBundle, ReadsLegacyJsonV1) {
     "version":1,
     "entries":[{
       "stage":"vertex",
+      "format":"wgsl",
+      "encoding":"base64",
+      "code":"b2xk"
+    },{
+      "stage":"vertex",
       "format":"spirv",
       "numUniformBuffers":1,
       "encoding":"base64",
@@ -107,16 +112,24 @@ TEST(ShaderBundle, ReadsLegacyJsonV1) {
 }
 
 TEST(ShaderBundle, ReadsLegacyBinaryV1) {
-  Array<char> bundle(12 + 36 + 3, 0);
+  constexpr uint32_t headerSize = 12;
+  constexpr uint32_t entrySize = 36;
+  constexpr uint32_t entry = headerSize + entrySize;
+  constexpr uint32_t codeOffset = headerSize + 2 * entrySize;
+  Array<char> bundle(codeOffset + 6, 0);
   std::memcpy(bundle.data(), "SNSB", 4);
   writeU32(bundle, 4, 1);
-  writeU32(bundle, 8, 1);
-  writeU32(bundle, 12, static_cast<uint32_t>(ShaderStage::Compute));
-  writeU32(bundle, 16, static_cast<uint32_t>(ShaderFormat::SPIRV));
-  writeU32(bundle, 20, 48);
-  writeU32(bundle, 24, 3);
-  writeU32(bundle, 32, 4);
-  std::memcpy(bundle.data() + 48, "old", 3);
+  writeU32(bundle, 8, 2);
+  writeU32(bundle, headerSize, static_cast<uint32_t>(ShaderStage::Compute));
+  writeU32(bundle, headerSize + 4, 1); // Former WGSL format ID.
+  writeU32(bundle, headerSize + 8, codeOffset);
+  writeU32(bundle, headerSize + 12, 3);
+  writeU32(bundle, entry, static_cast<uint32_t>(ShaderStage::Compute));
+  writeU32(bundle, entry + 4, static_cast<uint32_t>(ShaderFormat::SPIRV));
+  writeU32(bundle, entry + 8, codeOffset + 3);
+  writeU32(bundle, entry + 12, 3);
+  writeU32(bundle, entry + 20, 4);
+  std::memcpy(bundle.data() + codeOffset, "webold", 6);
 
   auto selected =
       ShaderBundle::select(StringView(bundle.data(), bundle.size()),
@@ -155,8 +168,7 @@ TEST(ShaderBundle, BuiltinBundlesUseV2AndContainReflection) {
   ASSERT_GE(vertexBundle.size(), 32u);
   EXPECT_EQ(StringView(vertexBundle.data(), 4), "SNSB");
   EXPECT_EQ(readU32(vertexBundle, 4), ShaderBundle::formatVersion);
-  for (const auto format : {ShaderFormat::SPIRV, ShaderFormat::SPIRV_1_3,
-                            ShaderFormat::WGSL, ShaderFormat::DXIL}) {
+  for (const auto format : {ShaderFormat::SPIRV, ShaderFormat::SPIRV_1_3}) {
     auto entry = ShaderBundle::select(
         StringView(vertexBundle.data(), vertexBundle.size()),
         ShaderStage::Vertex, format);
@@ -169,8 +181,7 @@ TEST(ShaderBundle, BuiltinBundlesUseV2AndContainReflection) {
 
   const auto fragmentBundle = readBundle("shader.frag.snb");
   ASSERT_GE(fragmentBundle.size(), 32u);
-  for (const auto format : {ShaderFormat::SPIRV, ShaderFormat::SPIRV_1_3,
-                            ShaderFormat::WGSL, ShaderFormat::DXIL}) {
+  for (const auto format : {ShaderFormat::SPIRV, ShaderFormat::SPIRV_1_3}) {
     auto entry = ShaderBundle::select(
         StringView(fragmentBundle.data(), fragmentBundle.size()),
         ShaderStage::Fragment, format);

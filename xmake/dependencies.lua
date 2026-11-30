@@ -1,6 +1,5 @@
 local android = is_plat("android")
 local windows = is_plat("windows")
-local wasm = is_plat("wasm")
 
 local function dependency(name, shared)
 	target(name)
@@ -10,11 +9,8 @@ local function dependency(name, shared)
 	if windows then
 		set_runtimes(is_mode("debug") and "MDd" or "MD")
 		add_defines("_CRT_SECURE_NO_WARNINGS", "_DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR")
-	elseif android or wasm then
+	elseif android then
 		add_cxflags("-fPIC", {force = true})
-	end
-	if wasm then
-		add_cxxflags("-fexceptions", {force = true})
 	end
 end
 
@@ -24,9 +20,6 @@ for _, name in ipairs({"box2d", "box3d"}) do
 	add_files("../libs/" .. name .. "/src/*.c")
 	add_includedirs("../libs/" .. name .. "/include", "../libs/" .. name .. "/src")
 	if not windows then add_defines("_POSIX_C_SOURCE=200809L") end
-	if wasm then
-		add_defines(name == "box2d" and "BOX2D_DISABLE_SIMD" or "BOX3D_DISABLE_SIMD")
-	end
 	if is_mode("debug") then
 		add_defines(name == "box2d" and "B2_ENABLE_ASSERT" or "B3_ENABLE_ASSERT")
 	end
@@ -53,10 +46,7 @@ add_defines("CPPDAP_JSON_NLOHMANN=1")
 target_end()
 
 dependency("sinen_vendor_luau", false)
-local luau_modules = {"Ast", "Bytecode", "Common", "Compiler", "Config", "Require", "VM"}
-if not wasm then
-	table.insert(luau_modules, "CodeGen")
-end
+local luau_modules = {"Ast", "Bytecode", "CodeGen", "Common", "Compiler", "Config", "Require", "VM"}
 for _, name in ipairs(luau_modules) do
 	add_files("../libs/luau/" .. name .. "/src/*.cpp")
 	add_includedirs("../libs/luau/" .. name .. "/include")
@@ -65,9 +55,6 @@ add_includedirs("../libs/luau/VM/src", "../libs/luau-debugger/debugger/include",
 	"../libs/luau-debugger/debugger/src", "../libs/cppdap/include", "../libs/cppdap/src",
 	"../libs/cppdap/third_party/json/include")
 add_files("../libs/luau-debugger/debugger/src/**.cpp")
-if wasm then
-	add_defines("LUA_API=__attribute__((used))")
-end
 add_deps("cppdap")
 target_end()
 

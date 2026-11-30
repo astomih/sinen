@@ -4,7 +4,6 @@
 #include <core/buffer/buffer.hpp>
 #include <core/data/array.hpp>
 #include <core/data/string.hpp>
-#include <gpu/gpu_backend_api.hpp>
 #include <gpu/shader/shader_format.hpp>
 #include <gpu/shader/shader_stage.hpp>
 
@@ -57,8 +56,6 @@ public:
   static String dumpJson(const Array<PackEntry> &entries);
   static std::optional<Entry> select(StringView data, ShaderStage stage,
                                      ShaderFormat preferredFormat);
-  static ShaderFormat preferredFormatFor(GPUBackendAPI backendAPI);
-  static const char *entryPointFor(ShaderStage stage, ShaderFormat format);
 };
 
 } // namespace sinen

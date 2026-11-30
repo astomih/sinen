@@ -16,10 +16,12 @@ namespace {
 #include <gpu/shader/default/renderer_npr.frag.snb.hpp>
 #include <gpu/shader/default/renderer_pbr.frag.snb.hpp>
 #include <gpu/shader/default/renderer_pbr_ibl.frag.snb.hpp>
+#include <gpu/shader/default/renderer_skinned.vert.snb.hpp>
 #include <gpu/shader/default/renderer_vertex.vert.snb.hpp>
 
 bool preparePipeline(Ptr<GraphicsPipeline> &pipeline,
-                     const unsigned char *fragmentBundle, size_t bundleSize) {
+                     const unsigned char *fragmentBundle, size_t bundleSize,
+                     bool skinned = false) {
   const auto sampleCount = Graphics::getMSAASampleCount();
   if (pipeline && pipeline->get() &&
       (1u << static_cast<UInt32>(
@@ -28,9 +30,10 @@ bool preparePipeline(Ptr<GraphicsPipeline> &pipeline,
     return true;
   }
 
-  auto vertex = BuiltinShader::createFromBundle(renderer_vertex_vert_snb,
-                                                renderer_vertex_vert_snb_len,
-                                                ShaderStage::Vertex);
+  auto vertex = BuiltinShader::createFromBundle(
+      skinned ? renderer_skinned_vert_snb : renderer_vertex_vert_snb,
+      skinned ? renderer_skinned_vert_snb_len : renderer_vertex_vert_snb_len,
+      ShaderStage::Vertex);
   auto fragment = BuiltinShader::createFromBundle(fragmentBundle, bundleSize,
                                                   ShaderStage::Fragment);
   if (!vertex.getRaw() || !fragment.getRaw()) {
@@ -42,6 +45,7 @@ bool preparePipeline(Ptr<GraphicsPipeline> &pipeline,
   pipeline->setVertexShader(vertex);
   pipeline->setFragmentShader(fragment);
   pipeline->setEnableDepthTest(true);
+  pipeline->setEnableAnimation(skinned);
   pipeline->build();
   return pipeline->get() != nullptr;
 }
@@ -145,10 +149,31 @@ void PBRRenderer::clearGlobalIllumination() { giTexture.reset(); }
 void PBRRenderer::drawModel(Render3DPass &pass, const Model &model,
                             const Transform &transform) {
   ZoneScopedN("PBRRenderer::drawModel");
+  std::optional<Buffer> skinnedWorld;
+  if (model.hasVrmAnimations()) {
+    const auto world = transform.getWorldMatrix();
+    const auto bones = model.getBoneUniformBuffer();
+    // Keep the world matrix and joint palette in one 16 KiB vertex uniform.
+    skinnedWorld = makeBuffer(bones.size(), BufferType::Binary);
+    auto *dst = static_cast<char *>(skinnedWorld->data());
+    std::memcpy(dst, &world, sizeof(world));
+    std::memcpy(dst + sizeof(world), bones.data(), bones.size() - sizeof(world));
+  }
+  drawModelPart(pass, model, transform, skinnedWorld ? &*skinnedWorld : nullptr);
+}
+
+void PBRRenderer::drawModelPart(Render3DPass &pass, const Model &model,
+                               const Transform &transform,
+                               const Buffer *skinnedWorld) {
   if (!model.getParts().empty()) {
     auto camera = pass.getCamera();
     const auto world = Mat4::transpose(transform.getWorldMatrix());
     for (const auto &part : model.getParts()) {
+      if (skinnedWorld && part->animationVertexBuffer) {
+        // The bind pose bounds do not cover all animated positions.
+        drawModelPart(pass, *part, transform, skinnedWorld);
+        continue;
+      }
       const auto &b = part->getAABB();
       AABB bounds;
       for (int i = 0; i < 8; ++i) {
@@ -168,7 +193,7 @@ void PBRRenderer::drawModel(Render3DPass &pass, const Model &model,
         }
       }
       if (camera.isAABBInFrustum(bounds)) {
-        drawModel(pass, *part, transform);
+        drawModelPart(pass, *part, transform, skinnedWorld);
       }
     }
     return;
@@ -181,12 +206,15 @@ void PBRRenderer::drawModel(Render3DPass &pass, const Model &model,
       hasTexture(environment.brdfLut, gpu::TextureType::Texture2D) &&
       hasTexture(environment.irradiance, gpu::TextureType::Cube) &&
       hasTexture(environment.prefiltered, gpu::TextureType::Cube);
-  auto &pipeline = useIBL ? iblPipeline : directPipeline;
+  const bool skinned = skinnedWorld && model.animationVertexBuffer;
+  auto &pipeline = useIBL ? (skinned ? skinnedIblPipeline : iblPipeline)
+                          : (skinned ? skinnedDirectPipeline : directPipeline);
   const bool ready = useIBL
                          ? preparePipeline(pipeline, renderer_pbr_ibl_frag_snb,
-                                           renderer_pbr_ibl_frag_snb_len)
+                                           renderer_pbr_ibl_frag_snb_len,
+                                           skinned)
                          : preparePipeline(pipeline, renderer_pbr_frag_snb,
-                                           renderer_pbr_frag_snb_len);
+                                           renderer_pbr_frag_snb_len, skinned);
   if (!ready) {
     return;
   }
@@ -257,7 +285,8 @@ void PBRRenderer::drawModel(Render3DPass &pass, const Model &model,
        surface.emissiveFactor.b, 0},
   };
   material.setUniformBuffer(0, uniformBuffer(lighting));
-  material.setUniformBuffer(1, uniformBuffer(transform.getWorldMatrix()));
+  material.setUniformBuffer(
+      1, skinned ? *skinnedWorld : uniformBuffer(transform.getWorldMatrix()));
   pass.drawModel(model, transform, material);
 }
 

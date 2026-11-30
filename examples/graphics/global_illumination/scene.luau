@@ -57,7 +57,7 @@ function scene.setup()
 	gi:setLight(light)
 	assert(
 		gi:initializeRealtime(sn.Vec3.new(-1.9, 0.08, -1.9), sn.Vec3.new(1.9, 2.92, 1.9), 9, 7, 9, 3),
-		"Real-time GI requires Direct3D 12, Vulkan, or WebGPU"
+		"Failed to initialize real-time GI"
 	)
 	renderer:setLight(light)
 	renderer:setExposure(1.25)

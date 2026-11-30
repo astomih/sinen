@@ -24,7 +24,6 @@ local entries = {
 	{"Tracy", "https://github.com/wolfpld/tracy", "libs/tracy/LICENSE", 0, ""},
 	{"volk", "https://github.com/zeux/volk", "libs/volk/LICENSE.md", 0, ""},
 	{"Vulkan Memory Allocator", "https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator", "libs/VulkanMemoryAllocator/LICENSE.txt", 0, ""},
-	{"WebGPU-distribution", "https://github.com/eliemichel/WebGPU-distribution", "libs/WebGPU-distribution/LICENSE.txt", 0, ""},
 }
 
 function main(output)

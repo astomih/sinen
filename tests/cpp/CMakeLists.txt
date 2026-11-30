@@ -41,20 +41,6 @@ if(TARGET sinen_renderer)
   endif()
   set_property(TARGET sinen_global_illumination_tests PROPERTY CXX_STANDARD 23)
   add_test(NAME sinen_global_illumination_tests COMMAND sinen_global_illumination_tests)
-  if(WIN32 AND SINEN_ENABLE_WEBGPU)
-    # Dawn's D3D12 backend needs DXC at runtime. Reuse the shader compiler's
-    # downloaded package when available without installing it system-wide.
-    FetchContent_GetProperties(dxc SOURCE_DIR SINEN_GI_TEST_DXC_SOURCE)
-    if(SINEN_GI_TEST_DXC_SOURCE)
-      if(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64|ARM64")
-        set(SINEN_GI_TEST_DXC_ARCH arm64)
-      else()
-        set(SINEN_GI_TEST_DXC_ARCH x64)
-      endif()
-      set_tests_properties(sinen_global_illumination_tests PROPERTIES
-        ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${SINEN_GI_TEST_DXC_SOURCE}/bin/${SINEN_GI_TEST_DXC_ARCH}")
-    endif()
-  endif()
 endif()
 
 if(TARGET sinen_graphics)
@@ -63,26 +49,21 @@ if(TARGET sinen_graphics)
   target_link_libraries(sinen_dds_decoder_tests PRIVATE GTest::gtest_main)
   set_property(TARGET sinen_dds_decoder_tests PROPERTY CXX_STANDARD 23)
   add_test(NAME sinen_dds_decoder_tests COMMAND sinen_dds_decoder_tests)
-  if(NOT EMSCRIPTEN)
-    # Decode generated H.264 in native tests, keeping decoder code out of the engine.
-    # The upstream decoder uses sem_timedwait, absent in single-threaded Wasm.
-    file(GLOB SINEN_TEST_H264_DECODER CONFIGURE_DEPENDS
-         ${SINEN_OPENH264_DIR}/codec/decoder/core/src/*.cpp
-         ${SINEN_OPENH264_DIR}/codec/decoder/plus/src/*.cpp)
-    add_library(sinen_test_h264_decoder STATIC ${SINEN_TEST_H264_DECODER})
-    target_include_directories(sinen_test_h264_decoder PRIVATE
-         ${SINEN_OPENH264_DIR}/codec/api/wels
-         ${SINEN_OPENH264_DIR}/codec/common/inc
-         ${SINEN_OPENH264_DIR}/codec/decoder/core/inc
-         ${SINEN_OPENH264_DIR}/codec/decoder/plus/inc)
-    target_link_libraries(sinen_test_h264_decoder PUBLIC sinen_openh264)
-  endif()
+  # Decode generated H.264 in native tests, keeping decoder code out of the engine.
+  file(GLOB SINEN_TEST_H264_DECODER CONFIGURE_DEPENDS
+       ${SINEN_OPENH264_DIR}/codec/decoder/core/src/*.cpp
+       ${SINEN_OPENH264_DIR}/codec/decoder/plus/src/*.cpp)
+  add_library(sinen_test_h264_decoder STATIC ${SINEN_TEST_H264_DECODER})
+  target_include_directories(sinen_test_h264_decoder PRIVATE
+       ${SINEN_OPENH264_DIR}/codec/api/wels
+       ${SINEN_OPENH264_DIR}/codec/common/inc
+       ${SINEN_OPENH264_DIR}/codec/decoder/core/inc
+       ${SINEN_OPENH264_DIR}/codec/decoder/plus/inc)
+  target_link_libraries(sinen_test_h264_decoder PUBLIC sinen_openh264)
   add_executable(sinen_video_tests video_tests.cpp)
   target_link_libraries(sinen_video_tests PRIVATE sinen_graphics
                         sinen_openh264 GTest::gtest_main)
-  if(TARGET sinen_test_h264_decoder)
-    target_link_libraries(sinen_video_tests PRIVATE sinen_test_h264_decoder)
-  endif()
+  target_link_libraries(sinen_video_tests PRIVATE sinen_test_h264_decoder)
   target_include_directories(sinen_video_tests PRIVATE
                              ${SINEN_SOURCE_DIR}/libs/minimp4)
   set_property(TARGET sinen_video_tests PROPERTY CXX_STANDARD 23)
@@ -107,14 +88,6 @@ if(TARGET sinen_platform)
 endif()
 
 if(TARGET sinen_gpu)
-  if(WIN32)
-    add_executable(sinen_d3d12_frame_tests d3d12_frame_tests.cpp)
-    target_include_directories(sinen_d3d12_frame_tests PRIVATE ${SINEN_SOURCE_DIR}/src)
-    target_link_libraries(sinen_d3d12_frame_tests PRIVATE sinen_gpu GTest::gtest_main)
-    set_property(TARGET sinen_d3d12_frame_tests PROPERTY CXX_STANDARD 23)
-    add_test(NAME sinen_d3d12_frame_tests COMMAND sinen_d3d12_frame_tests)
-    set_tests_properties(sinen_d3d12_frame_tests PROPERTIES TIMEOUT 30)
-  endif()
   if(WIN32 OR (CMAKE_SYSTEM_NAME STREQUAL "Linux"))
     add_library(sinen_test_renderdoc SHARED renderdoc_fixture.cpp)
     target_include_directories(sinen_test_renderdoc PRIVATE
@@ -155,7 +128,7 @@ if(TARGET sinen_script)
     add_test(NAME sinen_text_cache_tests COMMAND sinen_text_cache_tests)
     set_tests_properties(sinen_text_cache_tests PROPERTIES TIMEOUT 60)
   endif()
-  if(WIN32 OR EMSCRIPTEN)
+  if(WIN32)
     sinen_add_lua_module(sinen_test_native_module native_module_fixture.cpp)
   endif()
   if(WIN32)

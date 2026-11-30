@@ -15,9 +15,8 @@ function main(target)
 	local vendor = target:targetdir()
 	local windows = target:is_plat("windows")
 	local android = target:is_plat("android")
-	local wasm = target:is_plat("wasm")
 	local mode = config.mode() == "debug" and "Debug" or "Release"
-	local toolchain = target:toolchain(windows and "msvc" or wasm and "emcc" or "ndk")
+	local toolchain = target:toolchain(windows and "msvc" or "ndk")
 	local envs = toolchain and table.copy(toolchain:runenvs()) or {}
 	local cmake = assert(find_tool("cmake"), "CMake is required by the upstream submodules").program
 	local jobs = tostring(option.get("jobs") or os.default_njob())
@@ -34,10 +33,6 @@ function main(target)
 		table.join2(common, {"-DCMAKE_TOOLCHAIN_FILE=" .. path.join(ndk, "build/cmake/android.toolchain.cmake"),
 			"-DANDROID_ABI=" .. target:arch(), "-DANDROID_PLATFORM=android-" .. (config.get("ndk_sdkver") or "28"),
 			"-DANDROID_STL=c++_static"})
-	elseif wasm then
-		local emscripten = assert(toolchain and toolchain:config("bindir"), "Activate the Emscripten SDK before building")
-		table.join2(common, {"-DCMAKE_TOOLCHAIN_FILE=" .. path.join(emscripten, "cmake/Modules/Platform/Emscripten.cmake"),
-			"-DCMAKE_CXX_FLAGS=-fexceptions"})
 	end
 
 	local function build(name, source, options, ...)
@@ -70,8 +65,9 @@ function main(target)
 		copy_if_changed(files[1], path.join(libdir, filename))
 	end
 	local debug_suffix = windows and mode == "Debug" and "d" or ""
-	local sdl = build("sdl", "libs/SDL", {
+	local sdl = build("sdl-vulkan", "libs/SDL", {
 		SDL_STATIC = android and "OFF" or "ON", SDL_SHARED = android and "ON" or "OFF",
+		SDL_GPU = "OFF", SDL_RENDER = "OFF", SDL_VULKAN = "ON",
 		SDL_TEST_LIBRARY = "OFF", SDL_TESTS = "OFF", SDL_EXAMPLES = "OFF", SDL_INSTALL = "OFF"
 	}, android and "SDL3-shared" or "SDL3-static")
 	stage(sdl, windows and "SDL3-static.lib" or android and "libSDL3.so" or "libSDL3.a", "SDL3")
@@ -92,28 +88,15 @@ function main(target)
 	}, "ktx_read")
 	stage(ktx, windows and "lib/ktx_read*.lib" or android and "lib/libktx_read.so" or "lib/libktx_read.a", "ktx_read")
 
-	if target:values("sinen.dawn") then
-		local dawn = build("dawn", "libs/WebGPU-distribution", {WEBGPU_BACKEND = "DAWN", WEBGPU_LINK_TYPE = "SHARED"})
-		local dir = assert(os.dirs(path.join(dawn, "_deps/dawn-*-windows-x64-release-src"))[1], "Dawn archive did not unpack")
-		stage(dir, "lib/webgpu_dawn.lib", "webgpu_dawn")
-		local includes = path.join(dir, "include")
-		for _, header in ipairs(os.files(path.join(includes, "**.h"))) do
-			local destination = path.join(dawn, "include", path.relative(header, includes))
-			os.mkdir(path.directory(destination))
-			copy_if_changed(header, destination)
-		end
-		copy_if_changed(path.join(dir, "bin/webgpu_dawn.dll"), path.join(path.directory(vendor), "webgpu_dawn.dll"))
-	end
-
 	if target:values("sinen.slang") then
 		local options = {SLANG_LIB_TYPE = "SHARED",
 			SLANG_RHI_ENABLE = "OFF", SLANG_ENABLE_SLANG_RHI = "OFF", SLANG_ENABLE_SLANG_PROXY = "OFF",
-			SLANG_EXCLUDE_DAWN = "OFF", SLANG_EXCLUDE_TINT = "OFF",
+			SLANG_EXCLUDE_DAWN = "ON", SLANG_EXCLUDE_TINT = "ON",
 			SLANG_EMBED_CORE_MODULE = android and "OFF" or "ON",
 			SLANG_EMBED_CORE_MODULE_SOURCE = android and "ON" or "OFF"}
-		local disabled = {"GFX", "SLANGD", "SLANGC", "SLANGI", "TESTS", "EXAMPLES", "REPLAYER"}
+		local disabled = {"GFX", "SLANGD", "SLANGC", "SLANGI", "TESTS", "EXAMPLES", "REPLAYER", "DXIL"}
 		if android then
-			table.join2(disabled, {"CUDA", "DXIL", "OPTIX", "NVAPI", "SLANGRT", "SLANG_GLSLANG", "XLIB", "AFTERMATH"})
+			table.join2(disabled, {"CUDA", "OPTIX", "NVAPI", "SLANGRT", "SLANG_GLSLANG", "XLIB", "AFTERMATH"})
 			options.SLANG_ENABLE_PREBUILT_BINARIES = "OFF"
 			options.SLANG_SLANG_LLVM_FLAVOR = "DISABLE"
 		end

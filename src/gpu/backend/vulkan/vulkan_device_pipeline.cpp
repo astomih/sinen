@@ -1,4 +1,3 @@
-#ifndef EMSCRIPTEN
 #include "vulkan_convert.hpp"
 #include "vulkan_device.hpp"
 #include "vulkan_resources.hpp"
@@ -555,5 +554,3 @@ Device::createComputePipeline(const ComputePipeline::CreateInfo &createInfo) {
                                   pipeline, layoutInfo);
 }
 } // namespace sinen::gpu::vulkan
-
-#endif // EMSCRIPTEN

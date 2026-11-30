@@ -7,4 +7,4 @@
 
 レイトレーシング用のシェーダーリソースは SPIR-V の set 4 / DX の space 4 を使います。アクセラレーション構造は `vk::binding(0, 4)` / `register(t0, space4)` から、ストレージバッファはその領域の後にある `vk::binding(8, 4)` / `register(u0, space4)` から始まります。
 
-D3D12 DXR または Vulkan KHR レイトレーシングに対応したデスクトップのバックエンドとデバイスが必要です。
+Vulkan KHR レイトレーシングに対応したデバイスが必要です。

@@ -128,7 +128,7 @@ void freeCustom(void *mem) {
 
 String getWindowTitleWithBackend(GPUBackendAPI api) {
   return "Sinen | " + Graphics::getBackendName(api) +
-         " | F3: Debug | F8: Switch API | F11: Fullscreen";
+         " | F3: Debug | F11: Fullscreen";
 }
 
 void writeLicenseReport() {
@@ -201,9 +201,7 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
   if (!Audio::initialize()) {
     Log::critical("Failed to initialize audio");
     Audio::shutdown();
-#ifndef SINEN_PLATFORM_EMSCRIPTEN
     return SDL_APP_FAILURE;
-#endif
   }
   if (!Input::initialize()) {
     Log::critical("Failed to initialize input");
@@ -256,33 +254,6 @@ SDL_AppResult SDL_AppIterate(void *appstate) {
     ZoneScopedN("Script::runScene");
     EngineMemory::resetScene();
     Script::executeScene();
-  }
-  if (Keyboard::isPressed(Scancode::F8)) {
-    auto currentBackendAPI = Graphics::getBackendAPI();
-    debugOverlay.shutdown();
-    Script::shutdown();
-    Graphics::shutdown();
-
-    EngineMemory::resetScene();
-    Script::initialize(isScriptDebug);
-
-    auto api = currentBackendAPI;
-    auto getNextAPI = [](GPUBackendAPI api) {
-      return static_cast<GPUBackendAPI>(
-          (static_cast<Int32>(api) + 1) %
-          static_cast<Int32>(GPUBackendAPI::COUNT));
-    };
-    api = getNextAPI(api);
-    while (!Graphics::initialize(api, EngineMemory::graphics())) {
-      api = getNextAPI(api);
-      if (api == currentBackendAPI) {
-        Log::critical("Failed to initialize any graphics backend.");
-        return SDL_APP_FAILURE;
-      }
-    }
-    Window::rename(getWindowTitleWithBackend(api));
-    Script::executeScene();
-    debugOverlay.initialize();
   }
   if (Keyboard::isPressed(Scancode::F11)) {
     static bool fullscreen = false;

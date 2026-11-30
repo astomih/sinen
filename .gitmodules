@@ -19,9 +19,6 @@
 [submodule "libs/miniaudio"]
 	path = libs/miniaudio
 	url = https://github.com/mackron/miniaudio
-[submodule "libs/WebGPU-distribution"]
-	path = libs/WebGPU-distribution
-	url = https://github.com/eliemichel/WebGPU-distribution
 [submodule "libs/tlsf"]
 	path = libs/tlsf
 	url = https://github.com/mattconte/tlsf

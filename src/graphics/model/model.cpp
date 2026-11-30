@@ -35,6 +35,7 @@
 #include <assimp/postprocess.h>
 #include <assimp/scene.h>
 #include <meshoptimizer.h>
+#include <rapidjson/document.h>
 
 #include <math/matrix.hpp>
 #include <math/quaternion.hpp>
@@ -112,6 +113,8 @@ struct ImportedMaterial {
 struct ImportedPart {
   Mesh mesh;
   UInt32 material = 0;
+  Array<SkinnedVertex> skin;
+  AABB poseBounds;
 };
 struct AsyncModelState {
   std::future<void> future;
@@ -120,6 +123,7 @@ struct AsyncModelState {
   AABB aabb;
   Model::BoneMap boneMap;
   SkeletalAnimation skeletalAnimation;
+  Array<std::pair<String, SkeletalAnimation>> vrmAnimations;
   Array<EmbeddedTextureData> embeddedTextures;
   bool ok = false;
   std::atomic<bool> finalized = false;
@@ -127,7 +131,7 @@ struct AsyncModelState {
   Array<ImportedMaterial> materials;
   Model::LoadOptions options;
   TaskGroup group;
-  bool staticScene = false;
+  bool partsImported = false;
 };
 
 static void optimizeIndexOrder(Mesh &mesh, Array<UInt32> &indices) {
@@ -146,16 +150,44 @@ static void optimizeIndexOrder(Mesh &mesh, Array<UInt32> &indices) {
 
 static size_t triangleIndexCount(size_t count) { return (count / 3) * 3; }
 
+static String normalizeFormatHint(StringView hint) {
+  if (hint.starts_with('.'))
+    hint.remove_prefix(1);
+  String normalized(hint);
+  std::transform(normalized.begin(), normalized.end(), normalized.begin(),
+                 [](unsigned char c) {
+                   return static_cast<char>(std::tolower(c));
+                 });
+  return normalized;
+}
+
 static String assimpHintFromPath(StringView path) {
   const size_t dot = path.find_last_of('.');
-  if (dot == StringView::npos || dot + 1 >= path.size()) {
-    return "";
-  }
-  String hint(path.substr(dot + 1));
-  std::transform(hint.begin(), hint.end(), hint.begin(), [](unsigned char c) {
-    return static_cast<char>(std::tolower(c));
-  });
-  return hint;
+  return dot == StringView::npos ? String()
+                                 : normalizeFormatHint(path.substr(dot + 1));
+}
+
+static bool isVrmBuffer(const Buffer &buffer) {
+  constexpr size_t jsonOffset = 20;
+  if (buffer.size() < jsonOffset)
+    return false;
+  const auto *bytes = static_cast<const char *>(buffer.data());
+  if (std::memcmp(bytes, "glTF\x02\0\0\0", 8) != 0 ||
+      std::memcmp(bytes + 16, "JSON", 4) != 0)
+    return false;
+  const auto *length = reinterpret_cast<const unsigned char *>(bytes + 12);
+  const uint32_t jsonSize = uint32_t(length[0]) | uint32_t(length[1]) << 8 |
+                            uint32_t(length[2]) << 16 | uint32_t(length[3]) << 24;
+  if (jsonSize > buffer.size() - jsonOffset)
+    return false;
+  rapidjson::Document json;
+  json.Parse<rapidjson::kParseIterativeFlag>(bytes + jsonOffset, jsonSize);
+  if (json.HasParseError() || !json.IsObject())
+    return false;
+  const auto extensions = json.FindMember("extensions");
+  return extensions != json.MemberEnd() && extensions->value.IsObject() &&
+         (extensions->value.HasMember("VRM") ||
+          extensions->value.HasMember("VRMC_vrm"));
 }
 
 static void optimizeMesh(Mesh &mesh) {
@@ -250,34 +282,34 @@ Node createNodeFromAiNode(const aiNode *ainode) {
   return node;
 }
 
+Hashmap<String, NodeAnimation> readAnimationChannels(const aiAnimation &clip) {
+  Hashmap<String, NodeAnimation> channels;
+  for (uint32_t i = 0; i < clip.mNumChannels; ++i) {
+    const auto &source = *clip.mChannels[i];
+    auto &channel = channels[source.mNodeName.C_Str()];
+    channel.position = getVector3sFromKey(source.mPositionKeys,
+                                          source.mNumPositionKeys);
+    channel.positionTime = getTimesFromVector3Key(source.mPositionKeys,
+                                                  source.mNumPositionKeys);
+    channel.rotation = getRotatesFromKey(source.mRotationKeys,
+                                         source.mNumRotationKeys);
+    channel.rotationTime = getTimesFromQuatKey(source.mRotationKeys,
+                                               source.mNumRotationKeys);
+    channel.scale = getVector3sFromKey(source.mScalingKeys,
+                                       source.mNumScalingKeys);
+    channel.scaleTime = getTimesFromVector3Key(source.mScalingKeys,
+                                               source.mNumScalingKeys);
+  }
+  return channels;
+}
+
 void loadAnimation(const aiScene *scene, SkeletalAnimation &skeletalAnimation,
                    const Model::BoneMap &boneMap) {
   if (scene->HasAnimations()) {
-    {
-
-      auto anim = scene->mAnimations[0];
-      Hashmap<String, NodeAnimation> nodeAnimMap;
-      for (uint32_t i = 0; i < anim->mNumChannels; ++i) {
-        aiNodeAnim *channel = anim->mChannels[i];
-        NodeAnimation nodeAnim;
-        nodeAnim.position = getVector3sFromKey(channel->mPositionKeys,
-                                               channel->mNumPositionKeys);
-        nodeAnim.positionTime = getTimesFromVector3Key(
-            channel->mPositionKeys, channel->mNumPositionKeys);
-        nodeAnim.rotation = getRotatesFromKey(channel->mRotationKeys,
-                                              channel->mNumRotationKeys);
-        nodeAnim.rotationTime = getTimesFromQuatKey(channel->mRotationKeys,
-                                                    channel->mNumRotationKeys);
-        nodeAnim.scale =
-            getVector3sFromKey(channel->mScalingKeys, channel->mNumScalingKeys);
-        nodeAnim.scaleTime = getTimesFromVector3Key(channel->mScalingKeys,
-                                                    channel->mNumScalingKeys);
-        nodeAnimMap[channel->mNodeName.C_Str()] = nodeAnim;
-      }
-      skeletalAnimation.load(createNodeFromAiNode(scene->mRootNode),
-                             anim->mTicksPerSecond, anim->mDuration,
-                             nodeAnimMap);
-    }
+    const auto &clip = *scene->mAnimations[0];
+    auto channels = readAnimationChannels(clip);
+    skeletalAnimation.load(createNodeFromAiNode(scene->mRootNode),
+                           clip.mTicksPerSecond, clip.mDuration, channels);
     struct BoneData {
       BoneData() : ids(), weights() {}
       Array<uint32_t> ids;
@@ -504,6 +536,71 @@ void loadMaterial(aiScene *scene, Array<Ptr<Texture>> &textures) {
   }
 }
 namespace {
+void importVrmAnimations(const aiScene &avatar, AsyncModelState &state) {
+  if (state.options.staticScene || state.options.animationPath.empty())
+    return;
+  const auto &path = state.options.animationPath;
+  const auto bytes = AssetReader::readAsString(path);
+  Assimp::Importer importer;
+  const auto *source =
+      importer.ReadFileFromMemory(bytes.data(), bytes.size(), 0, "glb");
+  if (!source || !source->HasAnimations()) {
+    Log::error("Cannot load VRM animation clips from {}: {}", path,
+               importer.GetErrorString());
+    return;
+  }
+  loadBone(&avatar, state.boneMap);
+  // The PBR uniform block reserves one matrix for the world transform.
+  if (state.boneMap.empty() ||
+      state.boneMap.size() >= Model::shaderBoneCapacity) {
+    Log::error("Cannot animate VRM with {} bones", state.boneMap.size());
+    return;
+  }
+  const auto root = createNodeFromAiNode(avatar.mRootNode);
+  for (unsigned i = 0; i < source->mNumAnimations; ++i) {
+    const auto &clip = *source->mAnimations[i];
+    if (!clip.mName.length || clip.mDuration <= 0)
+      continue;
+    auto channels = readAnimationChannels(clip);
+    std::erase_if(channels, [&](const auto &entry) {
+      return !avatar.mRootNode->FindNode(aiString(entry.first.c_str()));
+    });
+    if (channels.empty())
+      continue;
+    auto &animation =
+        state.vrmAnimations.emplace_back(clip.mName.C_Str(),
+                                         SkeletalAnimation{}).second;
+    animation.load(root, clip.mTicksPerSecond, clip.mDuration, channels);
+    // glTF skinning produces model-space vertices from the joint worlds.
+    animation.globalInverseTransform = Mat4::identity();
+  }
+  if (state.vrmAnimations.empty())
+    Log::error("No VRM animation clips in {} match the model's nodes", path);
+}
+
+Array<SkinnedVertex> importVrmWeights(const aiMesh &mesh,
+                                      const Model::BoneMap &bones) {
+  Array<SkinnedVertex> vertices(mesh.mNumVertices,
+                                SkinnedVertex{Vec4(0.0f), Vec4(0.0f)});
+  Array<unsigned> counts(mesh.mNumVertices, 0);
+  for (unsigned i = 0; i < mesh.mNumBones; ++i) {
+    const auto &bone = *mesh.mBones[i];
+    const auto id = bones.at(bone.mName.C_Str()).index;
+    for (unsigned j = 0; j < bone.mNumWeights; ++j) {
+      const auto [vertexIndex, weight] = bone.mWeights[j];
+      if (weight <= 0)
+        continue;
+      const auto slot = counts[vertexIndex]++;
+      auto &vertex = vertices[vertexIndex];
+      if (slot >= 4)
+        continue;
+      vertex.boneIDs[slot] = static_cast<float>(id);
+      vertex.boneWeights[slot] = weight;
+    }
+  }
+  return vertices;
+}
+
 EmbeddedTextureData importedTexture(const aiScene *scene,
                                     const aiMaterial *material,
                                     std::initializer_list<aiTextureType> types,
@@ -544,14 +641,57 @@ EmbeddedTextureData importedTexture(const aiScene *scene,
   return {};
 }
 
+struct PosedVertex {
+  aiVector3D position;
+  aiVector3D normal;
+  ai_real weight = 0;
+};
+
+aiMatrix4x4 nodeWorldTransform(const aiNode *node) {
+  auto world = node->mTransformation;
+  for (const auto *parent = node->mParent; parent; parent = parent->mParent)
+    world = parent->mTransformation * world;
+  return world;
+}
+
+Array<PosedVertex> bakeVrmSkin(const aiMesh &mesh, const aiNode &root) {
+  Array<PosedVertex> posed(mesh.mNumVertices);
+  const bool hasNormals = mesh.HasNormals();
+  for (unsigned i = 0; i < mesh.mNumBones; ++i) {
+    const auto &bone = *mesh.mBones[i];
+    const auto *joint = root.FindNode(bone.mName);
+    if (!joint)
+      continue;
+    // glTF skinning uses joint world transforms and ignores the mesh node.
+    const auto matrix = nodeWorldTransform(joint) * bone.mOffsetMatrix;
+    aiMatrix3x3 normals(matrix);
+    if (std::abs(normals.Determinant()) < 1e-12f)
+      continue;
+    normals.Inverse().Transpose();
+    for (unsigned j = 0; j < bone.mNumWeights; ++j) {
+      const auto [vertexIndex, weight] = bone.mWeights[j];
+      auto &vertex = posed[vertexIndex];
+      vertex.position += (matrix * mesh.mVertices[vertexIndex]) * weight;
+      if (hasNormals)
+        vertex.normal += (normals * mesh.mNormals[vertexIndex]) * weight;
+      vertex.weight += weight;
+    }
+  }
+  return posed;
+}
+
 bool importStaticScene(const aiScene *scene, AsyncModelState &state,
-                       StringView path) {
-  if (scene->HasAnimations() && !state.options.staticScene)
-    return false;
-  for (unsigned i = 0; i < scene->mNumMeshes; ++i)
-    if (scene->mMeshes[i]->HasBones())
+                       StringView path, bool vrm) {
+  if (!vrm) {
+    if (scene->HasAnimations() && !state.options.staticScene)
       return false;
-  state.staticScene = true;
+    for (unsigned i = 0; i < scene->mNumMeshes; ++i)
+      if (scene->mMeshes[i]->HasBones())
+        return false;
+  }
+  state.partsImported = true;
+  if (vrm && scene->mRootNode)
+    importVrmAnimations(*scene, state);
   state.materials.resize(scene->mNumMaterials);
   Array<Color> baseColors(scene->mNumMaterials, Color(1.0f));
   for (unsigned i = 0; i < scene->mNumMaterials; ++i) {
@@ -619,25 +759,56 @@ bool importStaticScene(const aiScene *scene, AsyncModelState &state,
       [&](const aiNode *node, const aiMatrix4x4 &parent) {
         const auto world = parent * node->mTransformation;
         aiMatrix3x3 normalMatrix(world);
-        if (std::abs(normalMatrix.Determinant()) < 1e-12f)
-          return;
-        const bool mirrored = normalMatrix.Determinant() < 0;
-        normalMatrix.Inverse().Transpose();
+        const auto determinant = normalMatrix.Determinant();
+        const bool singular = std::abs(determinant) < 1e-12f;
+        if (!singular)
+          normalMatrix.Inverse().Transpose();
         for (unsigned slot = 0; slot < node->mNumMeshes; ++slot) {
           const auto *source = scene->mMeshes[node->mMeshes[slot]];
           if (!source->mNumVertices || !source->mNumFaces)
             continue;
+          const bool skinned = vrm && source->HasBones();
+          if (singular && !skinned)
+            continue;
+          const bool mirrored = !skinned && determinant < 0;
+          const auto pose = skinned ? bakeVrmSkin(*source, *scene->mRootNode)
+                                    : Array<PosedVertex>{};
           ImportedPart part;
+          if (skinned && !state.vrmAnimations.empty())
+            part.skin = importVrmWeights(*source, state.boneMap);
           part.material =
               std::min(source->mMaterialIndex, scene->mNumMaterials - 1);
           const auto base = baseColors[part.material];
           auto mesh = part.mesh.data();
           mesh->vertices.reserve(source->mNumVertices);
           for (unsigned v = 0; v < source->mNumVertices; ++v) {
-            const auto p = world * source->mVertices[v];
-            auto n =
-                normalMatrix * (source->HasNormals() ? source->mNormals[v]
-                                                     : aiVector3D(0, 1, 0));
+            auto p = source->mVertices[v];
+            auto n = source->HasNormals() ? source->mNormals[v]
+                                          : aiVector3D(0, 1, 0);
+            if (!skinned) {
+              p = world * p;
+              n = normalMatrix * n;
+            } else if (part.skin.empty() && pose[v].weight > 0) {
+              p = pose[v].position / pose[v].weight;
+              if (source->HasNormals())
+                n = pose[v].normal;
+            }
+            if (!part.skin.empty()) {
+              const auto bound = pose[v].weight > 0
+                                     ? pose[v].position / pose[v].weight
+                                     : p;
+              const Vec3 point(bound.x, bound.y, bound.z);
+              if (v == 0) {
+                part.poseBounds = AABB(point, point);
+              } else {
+                auto &min = part.poseBounds.min;
+                auto &max = part.poseBounds.max;
+                min = Vec3(std::min(min.x, point.x), std::min(min.y, point.y),
+                           std::min(min.z, point.z));
+                max = Vec3(std::max(max.x, point.x), std::max(max.y, point.y),
+                           std::max(max.z, point.z));
+              }
+            }
             if (n.SquareLength() > 1e-16f)
               n.Normalize();
             const auto uv = source->HasTextureCoords(0)
@@ -724,7 +895,12 @@ void Model::finalizeImport(const Ptr<void> &opaque) {
     child->surface = state->materials[part.material].surface;
     child->textures = images[part.material];
     child->materialCount = 1;
-    child->updateBounds();
+    if (part.skin.empty()) {
+      child->updateBounds();
+    } else {
+      child->localAABB = part.poseBounds;
+      child->animationVertexBuffer = createSkinnedVertexBuffer(part.skin);
+    }
     const auto data = child->mesh.data();
     auto buffers = createVertexIndexBuffer(data->vertices, data->indices);
     child->vertexBuffer = std::move(buffers.first);
@@ -757,8 +933,16 @@ void Model::finalizeImport(const Ptr<void> &opaque) {
     textures = std::move(child->textures);
     vertexBuffer = std::move(child->vertexBuffer);
     indexBuffer = std::move(child->indexBuffer);
+    animationVertexBuffer = std::move(child->animationVertexBuffer);
     lodIndexBuffers = std::move(child->lodIndexBuffers);
     parts.clear();
+  }
+  if (!state->vrmAnimations.empty()) {
+    boneMap = std::move(state->boneMap);
+    vrmAnimations = std::move(state->vrmAnimations);
+    for (auto &[name, animation] : vrmAnimations)
+      animation.owner = this;
+    play(0.0f);
   }
 }
 
@@ -772,7 +956,7 @@ void Model::load(StringView path, const LoadOptions &options) {
 
   this->vertexBuffer = nullptr;
   this->tangentBuffer = nullptr;
-  this->animationVertexBuffer = nullptr;
+  clearAnimation();
   this->indexBuffer = nullptr;
   this->lodIndexBuffers.clear();
   this->textures.assign(6, nullptr);
@@ -799,32 +983,24 @@ void Model::load(StringView path, const LoadOptions &options) {
           aiProcess_JoinIdenticalVertices | aiProcess_Triangulate |
           aiProcess_GenSmoothNormals;
       const aiScene *scene = nullptr;
-      String modelBytes;
-#if defined(SINEN_PLATFORM_EMSCRIPTEN) || defined(EMSCRIPTEN)
-      stage = "read file";
-      modelBytes = AssetReader::readAsString(pathStr);
-      if (!modelBytes.empty()) {
-        Log::info("Model path is empty, trying to load from memory");
-        const String hint = assimpHintFromPath(pathStr);
+      const String hint = assimpHintFromPath(pathStr);
+      const bool vrm = hint == "vrm";
+      bool readFromMemory = vrm;
+      readFromMemory = readFromMemory ||
+                       (AssetReader::isArchiveMounted() &&
+                        AssetReader::exists(pathStr));
+      if (readFromMemory) {
+        stage = "read model bytes";
+        const String modelBytes = AssetReader::readAsString(pathStr);
         stage = "assimp read memory";
         scene = importer.ReadFileFromMemory(
-            modelBytes.data(), modelBytes.size(), flags, hint.c_str());
-      }
-#else
-      stage = "resolve model path";
-      if (AssetReader::isArchiveMounted() && AssetReader::exists(pathStr)) {
-        stage = "read archive model";
-        modelBytes = AssetReader::readAsString(pathStr);
-        const String hint = assimpHintFromPath(pathStr);
-        stage = "assimp read archive memory";
-        scene = importer.ReadFileFromMemory(
-            modelBytes.data(), modelBytes.size(), flags, hint.c_str());
+            modelBytes.data(), modelBytes.size(), flags,
+            vrm ? "glb" : hint.c_str());
       } else {
         stage = "assimp read file";
         auto fullFilePath = AssetReader::getFilePath(pathStr);
         scene = importer.ReadFile(fullFilePath.c_str(), flags);
       }
-#endif
       if (!scene) {
         Log::error("Cannot import model {}: {}", pathStr,
                    importer.GetErrorString());
@@ -833,7 +1009,7 @@ void Model::load(StringView path, const LoadOptions &options) {
       }
 
       stage = "static scene hierarchy and materials";
-      if (importStaticScene(scene, *state, pathStr))
+      if (importStaticScene(scene, *state, pathStr, vrm))
         return;
 
       Mesh mesh;
@@ -922,7 +1098,7 @@ void Model::load(StringView path, const LoadOptions &options) {
           return;
         }
 
-        if (state->staticScene) {
+        if (state->partsImported) {
           finalizeImport(stateVoid);
           this->data.reset();
           return;
@@ -989,7 +1165,7 @@ void Model::load(const Buffer &buffer, StringView formatHint,
 
   this->vertexBuffer = nullptr;
   this->tangentBuffer = nullptr;
-  this->animationVertexBuffer = nullptr;
+  clearAnimation();
   this->indexBuffer = nullptr;
   this->lodIndexBuffers.clear();
   this->textures.assign(6, nullptr);
@@ -1007,24 +1183,28 @@ void Model::load(const Buffer &buffer, StringView formatHint,
   this->data = stateVoid;
 
   const Buffer buf = buffer;
-  const String hint(formatHint);
+  const String hint = normalizeFormatHint(formatHint);
   state->future = globalThreadPool().submit([state, buf, hint]() {
     const char *stage = "start";
     try {
       Assimp::Importer importer;
+      const bool vrm = hint == "vrm" || (hint.empty() && isVrmBuffer(buf));
+      const char *importHint = vrm ? "glb" : hint.c_str();
       stage = "assimp read memory";
       const aiScene *scene = importer.ReadFileFromMemory(
           buf.data(), buf.size(),
           aiProcess_ValidateDataStructure | aiProcess_LimitBoneWeights |
               aiProcess_JoinIdenticalVertices | aiProcess_Triangulate |
               aiProcess_GenSmoothNormals,
-          hint.empty() ? nullptr : hint.c_str());
+          importHint);
       if (!scene) {
+        Log::error("Cannot import {}: {}", state->debugName,
+                   importer.GetErrorString());
         state->ok = false;
         return;
       }
 
-      if (importStaticScene(scene, *state, ""))
+      if (importStaticScene(scene, *state, "", vrm))
         return;
 
       Mesh mesh;
@@ -1113,7 +1293,7 @@ void Model::load(const Buffer &buffer, StringView formatHint,
           return;
         }
 
-        if (state->staticScene) {
+        if (state->partsImported) {
           finalizeImport(stateVoid);
           this->data.reset();
           return;
@@ -1169,6 +1349,7 @@ void Model::load(const Buffer &buffer, StringView formatHint,
 
 void Model::loadFromVertexArray(const Mesh &m, bool optimize) {
   data.reset();
+  clearAnimation();
   parts.clear();
   surface = {};
   materialCount = 0;
@@ -1214,6 +1395,7 @@ bool Model::loadTransientFromVertexArray(
   }
   mesh = source;
   this->data.reset();
+  clearAnimation();
   parts.clear();
   surface = {};
   materialCount = 0;
@@ -1496,7 +1678,6 @@ Ptr<gpu::Buffer> createBuffer(size_t size, void *data, gpu::BufferUsage usage) {
 }
 
 Buffer Model::getBoneUniformBuffer() const {
-  constexpr size_t shaderBoneCapacity = 256;
   const auto matrixCount = boneMatrices.size() < shaderBoneCapacity
                                ? boneMatrices.size()
                                : shaderBoneCapacity;
@@ -1515,27 +1696,40 @@ void Model::play(float start) {
   time = start;
   loadBoneUniform(time);
 }
+
+bool Model::playAnimation(StringView name) {
+  for (size_t i = 0; i < vrmAnimations.size(); ++i) {
+    if (vrmAnimations[i].first == name) {
+      currentVrmAnimation = i;
+      play(0.0f);
+      return true;
+    }
+  }
+  return false;
+}
+
 void Model::update(float delta_time) {
   time += delta_time;
   loadBoneUniform(time);
 }
 
-void Model::loadBoneUniform(float start) {
-  for (auto &bone : boneMap) {
-    assert(bone.second.index <= boneMap.size());
-  }
-  skeletalAnimation.update(start);
-  for (auto &bone : boneMap) {
-    assert(bone.second.index <= boneMap.size());
-  }
-  auto matrices = skeletalAnimation.getFinalBoneMatrices();
-
+void Model::clearAnimation() {
+  animationVertexBuffer.reset();
+  boneMap.clear();
   boneMatrices.clear();
-  boneMatrices.resize(matrices.size());
-  int index = 0;
-  for (auto &m : matrices) {
-    boneMatrices[index] = m;
-    index++;
+  skeletalAnimation = {};
+  vrmAnimations.clear();
+  currentVrmAnimation = 0;
+  time = 0.0f;
+}
+
+void Model::loadBoneUniform(float start) {
+  auto &animation = vrmAnimations.empty()
+                        ? skeletalAnimation
+                        : vrmAnimations[currentVrmAnimation].second;
+  if (animation.owner) {
+    animation.update(start);
+    boneMatrices = animation.getFinalBoneMatrices();
   }
 }
 bool Model::hasTexture(TextureKey type) const {

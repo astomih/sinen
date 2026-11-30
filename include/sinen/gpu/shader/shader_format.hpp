@@ -3,11 +3,9 @@
 
 namespace sinen {
 enum class ShaderFormat {
-  SPIRV,
-  WGSL,
-  DXBC,
-  DXIL,
-  SPIRV_1_3,
+  // Keep the format IDs used in existing shader bundles.
+  SPIRV = 0,
+  SPIRV_1_3 = 4,
 };
 }
 

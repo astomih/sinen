@@ -27,7 +27,7 @@ public:
   void setSkyColor(const Color &value);
   // GPU software ray tracing. Call update before rendering each frame. Uses
   // 64 rays per probe per frame and 1..4 diffuse hits, with temporal filtering.
-  // Returns false on unsupported backends (SDLGPU), invalid bounds, or failure.
+  // Returns false on invalid bounds or initialization failure.
   bool initializeRealtime(const Vec3 &minimum, const Vec3 &maximum,
                           UInt32 countX = 8, UInt32 countY = 6,
                           UInt32 countZ = 8, UInt32 bounces = 2);

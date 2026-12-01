@@ -136,6 +136,8 @@ private:
   uint32_t numStorageTextures = 0;
 };
 
+inline constexpr uint32_t rayQueryAccelerationStructureBindings = 8;
+
 class GraphicsPipeline : public gpu::GraphicsPipeline {
 public:
   struct LayoutInfo {

@@ -196,7 +196,9 @@ Device::createGraphicsPipeline(const GraphicsPipeline::CreateInfo &createInfo) {
   if (rayQuerySupported) {
     emptySetLayout = createDescriptorSetLayout(device, {}, "ray query empty");
     accelerationStructureSetLayout = createDescriptorSetLayout(
-        device, accelerationStructureBindings(8, VK_SHADER_STAGE_ALL_GRAPHICS),
+        device,
+        accelerationStructureBindings(rayQueryAccelerationStructureBindings,
+                                      VK_SHADER_STAGE_ALL_GRAPHICS),
         "ray query acceleration structures");
   }
   if (!vertexSamplerSetLayout || !vertexUniformSetLayout ||
@@ -465,7 +467,9 @@ Device::createComputePipeline(const ComputePipeline::CreateInfo &createInfo) {
   VkDescriptorSetLayout accelerationStructureSetLayout = VK_NULL_HANDLE;
   if (rayQuerySupported) {
     accelerationStructureSetLayout = createDescriptorSetLayout(
-        device, accelerationStructureBindings(8, VK_SHADER_STAGE_COMPUTE_BIT),
+        device,
+        accelerationStructureBindings(rayQueryAccelerationStructureBindings,
+                                      VK_SHADER_STAGE_COMPUTE_BIT),
         "compute ray query acceleration structures");
   }
   if (!emptySetLayout || !storageSetLayout || !uniformSetLayout ||

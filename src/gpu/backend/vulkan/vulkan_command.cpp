@@ -49,14 +49,13 @@ static void setBarrierMasksForLayout(VkImageLayout layout,
 
 CommandBuffer::CommandBuffer(const CreateInfo &createInfo, Device &device,
                              VkCommandBuffer commandBuffer, VkFence fence,
-                             VkDescriptorPool descriptorPool,
                              VkBuffer uniformBuffer,
                              VmaAllocation uniformAllocation,
                              void *uniformMapped, VkDeviceSize uniformSize,
                              VkDeviceSize uniformAlignment)
     : gpu::CommandBuffer(createInfo), device(device),
       commandBuffer(commandBuffer), fence(fence),
-      descriptorPool(descriptorPool), uniformBuffer(uniformBuffer),
+      descriptorPools(createInfo.allocator), uniformBuffer(uniformBuffer),
       uniformAllocation(uniformAllocation), uniformMapped(uniformMapped),
       uniformSize(uniformSize), uniformAlignment(uniformAlignment),
       uniformRange(device.getUniformRange()),
@@ -90,9 +89,8 @@ CommandBuffer::~CommandBuffer() {
     return;
   }
 
-  if (descriptorPool != VK_NULL_HANDLE) {
-    vkDestroyDescriptorPool(vkDevice, descriptorPool, nullptr);
-  }
+  for (VkDescriptorPool pool : descriptorPools)
+    vkDestroyDescriptorPool(vkDevice, pool, nullptr);
   for (VkFramebuffer framebuffer : referencedFramebuffers) {
     vkDestroyFramebuffer(vkDevice, framebuffer, nullptr);
   }
@@ -109,6 +107,92 @@ CommandBuffer::~CommandBuffer() {
   if (commandBuffer != VK_NULL_HANDLE) {
     vkFreeCommandBuffers(vkDevice, device.getCommandPool(), 1, &commandBuffer);
   }
+}
+
+bool CommandBuffer::allocateDescriptorSets(
+    std::span<const VkDescriptorSetLayout> layouts, VkDescriptorSet *sets,
+    std::initializer_list<VkDescriptorPoolSize> required) {
+  if (layouts.empty())
+    return true;
+  if (descriptorAllocationFailed)
+    return false;
+
+  constexpr std::array poolSizes = {
+      VkDescriptorPoolSize{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 512},
+      VkDescriptorPoolSize{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 256},
+      VkDescriptorPoolSize{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 256},
+      VkDescriptorPoolSize{VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 64}};
+  const size_t typeCount =
+      (device.supportsRayTracing() || device.supportsRayQuery())
+          ? poolSizes.size()
+          : poolSizes.size() - 1;
+  const auto setCount = static_cast<uint32_t>(layouts.size());
+  decltype(remainingDescriptors) needed{};
+  for (const auto &request : required) {
+    const auto end = poolSizes.begin() + typeCount;
+    const auto type =
+        std::find_if(poolSizes.begin(), end, [&](const auto &size) {
+          return size.type == request.type;
+        });
+    if (type == end) {
+      SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                   "Vulkan: unsupported descriptor type %d", request.type);
+      descriptorAllocationFailed = true;
+      return false;
+    }
+    needed[type - poolSizes.begin()] += request.descriptorCount;
+  }
+
+  bool fits = setCount <= remainingDescriptorSets;
+  for (size_t i = 0; i < typeCount; ++i)
+    fits &= needed[i] <= remainingDescriptors[i];
+
+  const auto vkDevice = device.getVkDevice();
+  VkDescriptorSetAllocateInfo allocInfo{
+      VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+  allocInfo.descriptorSetCount = setCount;
+  allocInfo.pSetLayouts = layouts.data();
+  VkResult result = VK_ERROR_OUT_OF_POOL_MEMORY;
+  if (fits) {
+    allocInfo.descriptorPool = descriptorPools.back();
+    result = vkAllocateDescriptorSets(vkDevice, &allocInfo, sets);
+  }
+  if (result == VK_ERROR_OUT_OF_POOL_MEMORY ||
+      result == VK_ERROR_FRAGMENTED_POOL) {
+    auto sizes = poolSizes;
+    for (size_t i = 0; i < typeCount; ++i)
+      sizes[i].descriptorCount = std::max(sizes[i].descriptorCount, needed[i]);
+    VkDescriptorPoolCreateInfo poolInfo{
+        VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+    poolInfo.maxSets = std::max(1024u, setCount);
+    poolInfo.poolSizeCount = static_cast<uint32_t>(typeCount);
+    poolInfo.pPoolSizes = sizes.data();
+    // Earlier sets remain live until the command buffer completes.
+    auto &pool = descriptorPools.emplace_back(VK_NULL_HANDLE);
+    result = vkCreateDescriptorPool(vkDevice, &poolInfo, nullptr, &pool);
+    if (result != VK_SUCCESS) {
+      descriptorPools.pop_back();
+      SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                   "Vulkan: vkCreateDescriptorPool failed: %d", result);
+      descriptorAllocationFailed = true;
+      return false;
+    }
+    remainingDescriptorSets = poolInfo.maxSets;
+    for (size_t i = 0; i < typeCount; ++i)
+      remainingDescriptors[i] = sizes[i].descriptorCount;
+    allocInfo.descriptorPool = pool;
+    result = vkAllocateDescriptorSets(vkDevice, &allocInfo, sets);
+  }
+  if (result != VK_SUCCESS) {
+    SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                 "Vulkan: vkAllocateDescriptorSets failed: %d", result);
+    descriptorAllocationFailed = true;
+    return false;
+  }
+  remainingDescriptorSets -= setCount;
+  for (size_t i = 0; i < typeCount; ++i)
+    remainingDescriptors[i] -= needed[i];
+  return true;
 }
 
 void CommandBuffer::markUsesSwapchain(uint32_t imageIndex) {
@@ -745,13 +829,12 @@ void RenderPass::end() {
   renderPass = VK_NULL_HANDLE;
 }
 
-void RenderPass::ensureDescriptorSet() {
-  if (!boundPipeline || vertexUniformSet != VK_NULL_HANDLE ||
-      fragmentSamplerSet != VK_NULL_HANDLE ||
-      fragmentUniformSet != VK_NULL_HANDLE) {
-    return;
-  }
-  auto layoutInfo = boundPipeline->getLayoutInfo();
+bool RenderPass::ensureDescriptorSet() {
+  if (!boundPipeline)
+    return false;
+  if (vertexUniformSet != VK_NULL_HANDLE)
+    return true;
+  const auto &layoutInfo = boundPipeline->getLayoutInfo();
 
   std::array<VkDescriptorSetLayout, 3> setLayouts = {
       layoutInfo.vertexUniformSetLayout, layoutInfo.fragmentSamplerSetLayout,
@@ -760,18 +843,14 @@ void RenderPass::ensureDescriptorSet() {
   std::array<VkDescriptorSet, 3> sets = {VK_NULL_HANDLE, VK_NULL_HANDLE,
                                          VK_NULL_HANDLE};
 
-  VkDescriptorSetAllocateInfo allocInfo{};
-  allocInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-  allocInfo.descriptorPool = commandBuffer.getDescriptorPool();
-  allocInfo.descriptorSetCount = static_cast<uint32_t>(setLayouts.size());
-  allocInfo.pSetLayouts = setLayouts.data();
-
-  if (vkAllocateDescriptorSets(device.getVkDevice(), &allocInfo, sets.data()) !=
-      VK_SUCCESS) {
-    SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                 "Vulkan: vkAllocateDescriptorSets failed");
-    return;
-  }
+  if (!commandBuffer.allocateDescriptorSets(
+          setLayouts, sets.data(),
+          {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC,
+            layoutInfo.vertexUniformBindingCount +
+                layoutInfo.fragmentUniformBindingCount},
+           {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+            layoutInfo.fragmentSamplerBindingCount}}))
+    return false;
   vertexUniformSet = sets[0];
   fragmentSamplerSet = sets[1];
   fragmentUniformSet = sets[2];
@@ -843,29 +922,22 @@ void RenderPass::ensureDescriptorSet() {
 
   vkUpdateDescriptorSets(device.getVkDevice(), writes.size(), writes.data(), 0,
                          nullptr);
+  return true;
 }
 
-void RenderPass::ensureAccelerationStructureDescriptorSet() {
-  if (!boundPipeline || accelerationStructureSet != VK_NULL_HANDLE ||
-      accelerationStructures.empty()) {
-    return;
-  }
+bool RenderPass::ensureAccelerationStructureDescriptorSet() {
+  if (accelerationStructureSet != VK_NULL_HANDLE ||
+      accelerationStructures.empty())
+    return true;
   const auto &layoutInfo = boundPipeline->getLayoutInfo();
-  if (layoutInfo.accelerationStructureSetLayout == VK_NULL_HANDLE) {
-    return;
-  }
-
-  VkDescriptorSetAllocateInfo allocInfo{};
-  allocInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-  allocInfo.descriptorPool = commandBuffer.getDescriptorPool();
-  allocInfo.descriptorSetCount = 1;
-  allocInfo.pSetLayouts = &layoutInfo.accelerationStructureSetLayout;
-  if (vkAllocateDescriptorSets(device.getVkDevice(), &allocInfo,
-                               &accelerationStructureSet) != VK_SUCCESS) {
-    SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                 "Vulkan: vkAllocateDescriptorSets (ray query) failed");
-    return;
-  }
+  if (layoutInfo.accelerationStructureSetLayout == VK_NULL_HANDLE)
+    return true;
+  if (!commandBuffer.allocateDescriptorSets(
+          std::span(&layoutInfo.accelerationStructureSetLayout, 1),
+          &accelerationStructureSet,
+          {{VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR,
+            rayQueryAccelerationStructureBindings}}))
+    return false;
 
   Array<VkAccelerationStructureKHR> handles(
       commandBuffer.getCreateInfo().allocator);
@@ -895,16 +967,14 @@ void RenderPass::ensureAccelerationStructureDescriptorSet() {
   }
   vkUpdateDescriptorSets(device.getVkDevice(), writes.size(), writes.data(), 0,
                          nullptr);
+  return true;
 }
 
-void RenderPass::bindDescriptorSet() {
-  if (!boundPipeline || vertexUniformSet == VK_NULL_HANDLE ||
-      fragmentSamplerSet == VK_NULL_HANDLE ||
-      fragmentUniformSet == VK_NULL_HANDLE) {
-    return;
-  }
+bool RenderPass::bindDescriptorSet() {
+  if (!ensureDescriptorSet() || !ensureAccelerationStructureDescriptorSet())
+    return false;
 
-  auto layoutInfo = boundPipeline->getLayoutInfo();
+  const auto &layoutInfo = boundPipeline->getLayoutInfo();
   Array<uint32_t> dynamicOffsets(commandBuffer.getCreateInfo().allocator);
   dynamicOffsets.reserve(layoutInfo.vertexUniformBindingCount +
                          layoutInfo.fragmentUniformBindingCount);
@@ -920,12 +990,12 @@ void RenderPass::bindDescriptorSet() {
                           layoutInfo.pipelineLayout, 1,
                           static_cast<uint32_t>(sets.size()), sets.data(),
                           dynamicOffsets.size(), dynamicOffsets.data());
-  ensureAccelerationStructureDescriptorSet();
   if (accelerationStructureSet != VK_NULL_HANDLE) {
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
                             layoutInfo.pipelineLayout, 6, 1,
                             &accelerationStructureSet, 0, nullptr);
   }
+  return true;
 }
 
 void RenderPass::bindGraphicsPipeline(
@@ -941,7 +1011,6 @@ void RenderPass::bindGraphicsPipeline(
   fragmentSamplerSet = VK_NULL_HANDLE;
   fragmentUniformSet = VK_NULL_HANDLE;
   accelerationStructureSet = VK_NULL_HANDLE;
-  ensureDescriptorSet();
   vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
                     boundPipeline->getNative());
 }
@@ -974,10 +1043,9 @@ void RenderPass::bindIndexBuffer(const BufferBinding &binding,
 
 void RenderPass::bindFragmentSamplers(
     UInt32 startSlot, const Array<TextureSamplerBinding> &bindings) {
-  if (!boundPipeline) {
+  if (!ensureDescriptorSet()) {
     return;
   }
-  ensureDescriptorSet();
   const auto &layoutInfo = boundPipeline->getLayoutInfo();
   if (startSlot >= layoutInfo.fragmentSamplerBindingCount) {
     return;
@@ -1039,7 +1107,6 @@ void RenderPass::bindAccelerationStructures(
   accelerationStructureSet = VK_NULL_HANDLE;
   this->accelerationStructures = Array<Ptr<gpu::AccelerationStructure>>(
       accelerationStructures, commandBuffer.getCreateInfo().allocator);
-  ensureAccelerationStructureDescriptorSet();
 }
 
 void RenderPass::setViewport(const Viewport &viewport) {
@@ -1064,18 +1131,16 @@ void RenderPass::setScissor(Int32 x, Int32 y, Int32 width, Int32 height) {
 
 void RenderPass::drawPrimitives(UInt32 numVertices, UInt32 numInstances,
                                 UInt32 firstVertex, UInt32 firstInstance) {
-  ensureDescriptorSet();
-  bindDescriptorSet();
-  vkCmdDraw(cmd, numVertices, numInstances, firstVertex, firstInstance);
+  if (bindDescriptorSet())
+    vkCmdDraw(cmd, numVertices, numInstances, firstVertex, firstInstance);
 }
 
 void RenderPass::drawIndexedPrimitives(UInt32 numIndices, UInt32 numInstances,
                                        UInt32 firstIndex, UInt32 vertexOffset,
                                        UInt32 firstInstance) {
-  ensureDescriptorSet();
-  bindDescriptorSet();
-  vkCmdDrawIndexed(cmd, numIndices, numInstances, firstIndex, vertexOffset,
-                   firstInstance);
+  if (bindDescriptorSet())
+    vkCmdDrawIndexed(cmd, numIndices, numInstances, firstIndex, vertexOffset,
+                     firstInstance);
 }
 
 ComputePass::ComputePass(Device &device, CommandBuffer &commandBuffer,
@@ -1085,27 +1150,23 @@ ComputePass::ComputePass(Device &device, CommandBuffer &commandBuffer,
       accelerationStructures(commandBuffer.getCreateInfo().allocator),
       storageBuffers(std::move(storageBuffers)) {}
 
-void ComputePass::ensureDescriptorSet() {
-  if (!boundPipeline || storageBufferSet != VK_NULL_HANDLE ||
-      uniformSet != VK_NULL_HANDLE) {
-    return;
-  }
+bool ComputePass::ensureDescriptorSet() {
+  if (!boundPipeline)
+    return false;
+  if (uniformSet != VK_NULL_HANDLE)
+    return true;
   const auto &layoutInfo = boundPipeline->getLayoutInfo();
   std::array<VkDescriptorSetLayout, 2> setLayouts = {
       layoutInfo.storageBufferSetLayout, layoutInfo.uniformSetLayout};
   std::array<VkDescriptorSet, 2> sets = {VK_NULL_HANDLE, VK_NULL_HANDLE};
 
-  VkDescriptorSetAllocateInfo allocInfo{};
-  allocInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-  allocInfo.descriptorPool = commandBuffer.getDescriptorPool();
-  allocInfo.descriptorSetCount = static_cast<uint32_t>(setLayouts.size());
-  allocInfo.pSetLayouts = setLayouts.data();
-  if (vkAllocateDescriptorSets(device.getVkDevice(), &allocInfo, sets.data()) !=
-      VK_SUCCESS) {
-    SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                 "Vulkan: vkAllocateDescriptorSets (compute) failed");
-    return;
-  }
+  if (!commandBuffer.allocateDescriptorSets(
+          setLayouts, sets.data(),
+          {{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+            layoutInfo.storageBufferBindingCount},
+           {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC,
+            layoutInfo.uniformBindingCount}}))
+    return false;
   storageBufferSet = sets[0];
   uniformSet = sets[1];
 
@@ -1159,29 +1220,22 @@ void ComputePass::ensureDescriptorSet() {
 
   vkUpdateDescriptorSets(device.getVkDevice(), writes.size(), writes.data(), 0,
                          nullptr);
+  return true;
 }
 
-void ComputePass::ensureAccelerationStructureDescriptorSet() {
-  if (!boundPipeline || accelerationStructureSet != VK_NULL_HANDLE ||
-      accelerationStructures.empty()) {
-    return;
-  }
+bool ComputePass::ensureAccelerationStructureDescriptorSet() {
+  if (accelerationStructureSet != VK_NULL_HANDLE ||
+      accelerationStructures.empty())
+    return true;
   const auto &layoutInfo = boundPipeline->getLayoutInfo();
-  if (layoutInfo.accelerationStructureSetLayout == VK_NULL_HANDLE) {
-    return;
-  }
-
-  VkDescriptorSetAllocateInfo allocInfo{};
-  allocInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-  allocInfo.descriptorPool = commandBuffer.getDescriptorPool();
-  allocInfo.descriptorSetCount = 1;
-  allocInfo.pSetLayouts = &layoutInfo.accelerationStructureSetLayout;
-  if (vkAllocateDescriptorSets(device.getVkDevice(), &allocInfo,
-                               &accelerationStructureSet) != VK_SUCCESS) {
-    SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                 "Vulkan: vkAllocateDescriptorSets (compute ray query) failed");
-    return;
-  }
+  if (layoutInfo.accelerationStructureSetLayout == VK_NULL_HANDLE)
+    return true;
+  if (!commandBuffer.allocateDescriptorSets(
+          std::span(&layoutInfo.accelerationStructureSetLayout, 1),
+          &accelerationStructureSet,
+          {{VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR,
+            rayQueryAccelerationStructureBindings}}))
+    return false;
 
   Array<VkAccelerationStructureKHR> handles(
       commandBuffer.getCreateInfo().allocator);
@@ -1211,13 +1265,12 @@ void ComputePass::ensureAccelerationStructureDescriptorSet() {
   }
   vkUpdateDescriptorSets(device.getVkDevice(), writes.size(), writes.data(), 0,
                          nullptr);
+  return true;
 }
 
-void ComputePass::bindDescriptorSet() {
-  if (!boundPipeline || storageBufferSet == VK_NULL_HANDLE ||
-      uniformSet == VK_NULL_HANDLE) {
-    return;
-  }
+bool ComputePass::bindDescriptorSet() {
+  if (!ensureDescriptorSet() || !ensureAccelerationStructureDescriptorSet())
+    return false;
   const auto &layoutInfo = boundPipeline->getLayoutInfo();
   Array<uint32_t> dynamicOffsets(commandBuffer.getCreateInfo().allocator);
   dynamicOffsets.reserve(layoutInfo.uniformBindingCount);
@@ -1229,12 +1282,12 @@ void ComputePass::bindDescriptorSet() {
                           layoutInfo.pipelineLayout, 0,
                           static_cast<uint32_t>(sets.size()), sets.data(),
                           dynamicOffsets.size(), dynamicOffsets.data());
-  ensureAccelerationStructureDescriptorSet();
   if (accelerationStructureSet != VK_NULL_HANDLE) {
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE,
                             layoutInfo.pipelineLayout, 6, 1,
                             &accelerationStructureSet, 0, nullptr);
   }
+  return true;
 }
 
 void ComputePass::bindComputePipeline(
@@ -1249,7 +1302,6 @@ void ComputePass::bindComputePipeline(
   storageBufferSet = VK_NULL_HANDLE;
   uniformSet = VK_NULL_HANDLE;
   accelerationStructureSet = VK_NULL_HANDLE;
-  ensureDescriptorSet();
   vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE,
                     boundPipeline->getNative());
 }
@@ -1267,13 +1319,11 @@ void ComputePass::bindAccelerationStructures(
   accelerationStructureSet = VK_NULL_HANDLE;
   this->accelerationStructures = Array<Ptr<gpu::AccelerationStructure>>(
       accelerationStructures, commandBuffer.getCreateInfo().allocator);
-  ensureAccelerationStructureDescriptorSet();
 }
 
 void ComputePass::dispatchWorkgroups(UInt32 groupCountX, UInt32 groupCountY,
                                      UInt32 groupCountZ) {
-  ensureDescriptorSet();
-  bindDescriptorSet();
-  vkCmdDispatch(cmd, groupCountX, groupCountY, groupCountZ);
+  if (bindDescriptorSet())
+    vkCmdDispatch(cmd, groupCountX, groupCountY, groupCountZ);
 }
 } // namespace sinen::gpu::vulkan

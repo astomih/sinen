@@ -15,6 +15,8 @@ constexpr uint32_t kRayTracingUniformSet = 5;
 constexpr uint32_t kRayTracingAccelerationStructureBindingCount = 8;
 constexpr uint32_t kRayTracingStorageBufferBaseBinding =
     kRayTracingAccelerationStructureBindingCount;
+constexpr uint32_t kRayTracingStorageBufferBindingCount = 32;
+constexpr uint32_t kRayTracingUniformBindingCount = 4;
 
 VkBuildAccelerationStructureFlagsKHR
 buildFlagsFrom(gpu::RayTracingBuildFlags flags) {
@@ -97,7 +99,8 @@ descriptorBindings(uint32_t count, VkDescriptorType type) {
 
 std::vector<VkDescriptorSetLayoutBinding> rayTracingResourceBindings() {
   std::vector<VkDescriptorSetLayoutBinding> bindings;
-  bindings.reserve(kRayTracingAccelerationStructureBindingCount + 32);
+  bindings.reserve(kRayTracingAccelerationStructureBindingCount +
+                   kRayTracingStorageBufferBindingCount);
   for (uint32_t i = 0; i < kRayTracingAccelerationStructureBindingCount; ++i) {
     VkDescriptorSetLayoutBinding binding{};
     binding.binding = i;
@@ -106,7 +109,7 @@ std::vector<VkDescriptorSetLayoutBinding> rayTracingResourceBindings() {
     binding.stageFlags = VK_SHADER_STAGE_ALL;
     bindings.push_back(binding);
   }
-  for (uint32_t i = 0; i < 32; ++i) {
+  for (uint32_t i = 0; i < kRayTracingStorageBufferBindingCount; ++i) {
     VkDescriptorSetLayoutBinding binding{};
     binding.binding = kRayTracingStorageBufferBaseBinding + i;
     binding.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
@@ -336,7 +339,9 @@ Ptr<gpu::RayTracingPipeline> Device::createRayTracingPipeline(
   VkDescriptorSetLayout resourceSetLayout = createDescriptorSetLayout(
       device, rayTracingResourceBindings(), "ray tracing resources");
   VkDescriptorSetLayout uniformSetLayout = createDescriptorSetLayout(
-      device, descriptorBindings(4, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC),
+      device,
+      descriptorBindings(kRayTracingUniformBindingCount,
+                         VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC),
       "ray tracing uniforms");
   if (!emptySetLayout || !resourceSetLayout || !uniformSetLayout) {
     if (uniformSetLayout)
@@ -604,22 +609,17 @@ void RayTracingPass::bindStorageBuffers(
       storageBuffers, commandBuffer.getCreateInfo().allocator);
 }
 
-void RayTracingPass::bindDescriptorSets() {
-  if (!boundPipeline) {
-    return;
-  }
-
+bool RayTracingPass::bindDescriptorSets() {
   const auto &layoutInfo = boundPipeline->getLayoutInfo();
   if ((!accelerationStructures.empty() || !storageBuffers.empty()) &&
       layoutInfo.resourceSetLayout != VK_NULL_HANDLE) {
     VkDescriptorSet set = VK_NULL_HANDLE;
-    VkDescriptorSetAllocateInfo allocInfo{};
-    allocInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-    allocInfo.descriptorPool = commandBuffer.getDescriptorPool();
-    allocInfo.descriptorSetCount = 1;
-    allocInfo.pSetLayouts = &layoutInfo.resourceSetLayout;
-    if (vkAllocateDescriptorSets(device.getVkDevice(), &allocInfo, &set) ==
-        VK_SUCCESS) {
+    if (commandBuffer.allocateDescriptorSets(
+            std::span(&layoutInfo.resourceSetLayout, 1), &set,
+            {{VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR,
+              kRayTracingAccelerationStructureBindingCount},
+             {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+              kRayTracingStorageBufferBindingCount}})) {
       std::vector<VkAccelerationStructureKHR> handles;
       handles.reserve(accelerationStructures.size());
       for (auto &as : accelerationStructures) {
@@ -674,26 +674,20 @@ void RayTracingPass::bindDescriptorSets() {
                               layoutInfo.pipelineLayout, kRayTracingResourceSet,
                               1, &set, 0, nullptr);
     } else {
-      SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                   "Vulkan: vkAllocateDescriptorSets (ray tracing resources) "
-                   "failed");
+      return false;
     }
   }
 
-  uint32_t uniformOffsets[4]{};
-  for (uint32_t i = 0; i < 4; ++i) {
+  constexpr uint32_t uniformCount = kRayTracingUniformBindingCount;
+  uint32_t uniformOffsets[uniformCount]{};
+  for (uint32_t i = 0; i < uniformCount; ++i) {
     uniformOffsets[i] = commandBuffer.getComputeUniformSlotOffset(i);
   }
-  constexpr uint32_t uniformCount = 4;
-  if (uniformCount > 0 && layoutInfo.uniformSetLayout != VK_NULL_HANDLE) {
+  if (layoutInfo.uniformSetLayout != VK_NULL_HANDLE) {
     VkDescriptorSet set = VK_NULL_HANDLE;
-    VkDescriptorSetAllocateInfo allocInfo{};
-    allocInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-    allocInfo.descriptorPool = commandBuffer.getDescriptorPool();
-    allocInfo.descriptorSetCount = 1;
-    allocInfo.pSetLayouts = &layoutInfo.uniformSetLayout;
-    if (vkAllocateDescriptorSets(device.getVkDevice(), &allocInfo, &set) ==
-        VK_SUCCESS) {
+    if (commandBuffer.allocateDescriptorSets(
+            std::span(&layoutInfo.uniformSetLayout, 1), &set,
+            {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, uniformCount}})) {
       std::vector<VkDescriptorBufferInfo> bufferInfos(uniformCount);
       std::vector<VkWriteDescriptorSet> writes(uniformCount);
       for (uint32_t i = 0; i < uniformCount; ++i) {
@@ -713,11 +707,10 @@ void RayTracingPass::bindDescriptorSets() {
                               layoutInfo.pipelineLayout, kRayTracingUniformSet,
                               1, &set, uniformCount, uniformOffsets);
     } else {
-      SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                   "Vulkan: vkAllocateDescriptorSets (ray tracing uniforms) "
-                   "failed");
+      return false;
     }
   }
+  return true;
 }
 
 void RayTracingPass::dispatchRays(
@@ -748,8 +741,8 @@ void RayTracingPass::dispatchRays(
   callableRegion.size = callable.size;
   callableRegion.stride = callable.stride;
 
-  bindDescriptorSets();
-  vkCmdTraceRaysKHR(cmd, &raygenRegion, &missRegion, &hitRegion,
-                    &callableRegion, width, height, depth);
+  if (bindDescriptorSets())
+    vkCmdTraceRaysKHR(cmd, &raygenRegion, &missRegion, &hitRegion,
+                      &callableRegion, width, height, depth);
 }
 } // namespace sinen::gpu::vulkan

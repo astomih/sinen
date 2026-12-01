@@ -2,6 +2,10 @@
 #include <core/data/array.hpp>
 #include <gpu/gpu_command_buffer.hpp>
 
+#include <array>
+#include <initializer_list>
+#include <span>
+
 #include "vulkan_resources.hpp"
 
 namespace sinen::gpu::vulkan {
@@ -11,14 +15,17 @@ class CommandBuffer : public gpu::CommandBuffer {
 public:
   CommandBuffer(const CreateInfo &createInfo, Device &device,
                 VkCommandBuffer commandBuffer, VkFence fence,
-                VkDescriptorPool descriptorPool, VkBuffer uniformBuffer,
-                VmaAllocation uniformAllocation, void *uniformMapped,
-                VkDeviceSize uniformSize, VkDeviceSize uniformAlignment);
+                VkBuffer uniformBuffer, VmaAllocation uniformAllocation,
+                void *uniformMapped, VkDeviceSize uniformSize,
+                VkDeviceSize uniformAlignment);
   ~CommandBuffer() override;
 
   VkCommandBuffer getNative() const { return commandBuffer; }
   VkFence getFence() const { return fence; }
-  VkDescriptorPool getDescriptorPool() const { return descriptorPool; }
+  bool
+  allocateDescriptorSets(std::span<const VkDescriptorSetLayout> layouts,
+                         VkDescriptorSet *sets,
+                         std::initializer_list<VkDescriptorPoolSize> required);
   VkBuffer getUniformBuffer() const { return uniformBuffer; }
   VmaAllocation getUniformAllocation() const { return uniformAllocation; }
   VkDeviceSize getUniformRange() const { return uniformRange; }
@@ -75,7 +82,10 @@ private:
   Device &device;
   VkCommandBuffer commandBuffer = VK_NULL_HANDLE;
   VkFence fence = VK_NULL_HANDLE;
-  VkDescriptorPool descriptorPool = VK_NULL_HANDLE;
+  Array<VkDescriptorPool> descriptorPools;
+  std::array<uint32_t, 4> remainingDescriptors{};
+  uint32_t remainingDescriptorSets = 0;
+  bool descriptorAllocationFailed = false;
 
   VkBuffer uniformBuffer = VK_NULL_HANDLE;
   VmaAllocation uniformAllocation = VK_NULL_HANDLE;
@@ -161,9 +171,9 @@ public:
                              UInt32 firstInstance) override;
 
 private:
-  void ensureDescriptorSet();
-  void ensureAccelerationStructureDescriptorSet();
-  void bindDescriptorSet();
+  bool ensureDescriptorSet();
+  bool ensureAccelerationStructureDescriptorSet();
+  bool bindDescriptorSet();
 
   Device &device;
   CommandBuffer &commandBuffer;
@@ -194,9 +204,9 @@ public:
                           UInt32 groupCountZ) override;
 
 private:
-  void ensureDescriptorSet();
-  void ensureAccelerationStructureDescriptorSet();
-  void bindDescriptorSet();
+  bool ensureDescriptorSet();
+  bool ensureAccelerationStructureDescriptorSet();
+  bool bindDescriptorSet();
 
   Device &device;
   CommandBuffer &commandBuffer;
@@ -240,7 +250,7 @@ public:
                     UInt32 width, UInt32 height, UInt32 depth) override;
 
 private:
-  void bindDescriptorSets();
+  bool bindDescriptorSets();
 
   Device &device;
   CommandBuffer &commandBuffer;

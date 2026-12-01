@@ -248,6 +248,56 @@ TEST_F(RealtimeGITests, PbrAlphaCutoffDiscardsTransparentSurfaces) {
   EXPECT_LT(red[1], 5);
 }
 
+TEST_F(RealtimeGITests, DrawsBeforeAndAfterGrowingTheDescriptorPool) {
+  Graphics::setMSAASampleCount(1);
+  Graphics::setClearColor(Color(0));
+  MeshBuilder builder;
+  builder.addBox(Vec3(1));
+  Model model;
+  model.loadFromVertexArray(builder.toMesh(), false);
+  auto red = Texture::create();
+  red->fill(Color(1, 0, 0, 1));
+  model.setTexture(TextureKey::BaseColor, red);
+
+  PBRRenderer renderer;
+  renderer.setPointLight(Vec3(0, 0, 4), 0);
+  Camera3D camera;
+  camera.lookat(Vec3(0, 0, 4), Vec3(0), Vec3(0, 1, 0));
+  camera.perspective(45, 2, 0.1f, 20);
+  RenderTexture target;
+  target.create(64, 32);
+  auto output = Texture::create(64, 32);
+
+  bool rendered = false;
+  Graphics::addPostDrawFunc([&] {
+    auto pass = Graphics::begin3DPass(camera, target);
+    ASSERT_NE(pass, nullptr);
+    Transform transform;
+    transform.position = Vec3(-1.1f, 0, 0);
+    renderer.drawModel(*pass, model, transform);
+    transform.position = Vec3(100, 0, 0);
+    for (int i = 0; i < 400; ++i)
+      renderer.drawModel(*pass, model, transform);
+    transform.position = Vec3(1.1f, 0, 0);
+    renderer.drawModel(*pass, model, transform);
+    Graphics::endPass(pass);
+    ASSERT_TRUE(Graphics::readbackTexture(target, output));
+
+    const auto png = output->toPngBuffer();
+    int width, height, channels;
+    auto *pixels = stbi_load_from_memory(
+        static_cast<const unsigned char *>(png.data()),
+        static_cast<int>(png.size()), &width, &height, &channels, 4);
+    ASSERT_NE(pixels, nullptr);
+    EXPECT_GT(pixels[(height / 2 * width + width / 3) * 4], 70);
+    EXPECT_GT(pixels[(height / 2 * width + width * 2 / 3) * 4], 70);
+    stbi_image_free(pixels);
+    rendered = true;
+  });
+  Graphics::render();
+  EXPECT_TRUE(rendered);
+}
+
 TEST_F(RealtimeGITests,
        ImportsAllMaterialsAndRepeatedNodesWithWorldTransforms) {
   constexpr char source[] =

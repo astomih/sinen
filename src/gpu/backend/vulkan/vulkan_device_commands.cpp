@@ -4,38 +4,10 @@
 #include <SDL3/SDL.h>
 
 #include <algorithm>
-#include <array>
-#include <vector>
 
 #include "volk.hpp"
 
 namespace sinen::gpu::vulkan {
-static VkDescriptorPool
-createDescriptorPool(VkDevice device, bool includeAccelerationStructures) {
-  std::vector<VkDescriptorPoolSize> poolSizes;
-  poolSizes.reserve(includeAccelerationStructures ? 5 : 4);
-  poolSizes.push_back({VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 512});
-  poolSizes.push_back({VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 256});
-  poolSizes.push_back({VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 256});
-  poolSizes.push_back({VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 128});
-  if (includeAccelerationStructures) {
-    poolSizes.push_back({VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 64});
-  }
-
-  VkDescriptorPoolCreateInfo poolCI{};
-  poolCI.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
-  poolCI.flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;
-  poolCI.maxSets = 1024;
-  poolCI.poolSizeCount = static_cast<uint32_t>(poolSizes.size());
-  poolCI.pPoolSizes = poolSizes.data();
-
-  VkDescriptorPool pool = VK_NULL_HANDLE;
-  if (vkCreateDescriptorPool(device, &poolCI, nullptr, &pool) != VK_SUCCESS) {
-    return VK_NULL_HANDLE;
-  }
-  return pool;
-}
-
 Ptr<gpu::CommandBuffer>
 Device::acquireCommandBuffer(const CommandBuffer::CreateInfo &createInfo) {
   if (deviceLost || device == VK_NULL_HANDLE || commandPool == VK_NULL_HANDLE ||
@@ -63,16 +35,6 @@ Device::acquireCommandBuffer(const CommandBuffer::CreateInfo &createInfo) {
   fenceCI.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
   VkFence fence = VK_NULL_HANDLE;
   if (vkCreateFence(device, &fenceCI, nullptr, &fence) != VK_SUCCESS) {
-    vkFreeCommandBuffers(device, commandPool, 1, &cmd);
-    return nullptr;
-  }
-
-  VkDescriptorPool descriptorPool =
-      createDescriptorPool(device, supportsRayTracing());
-  if (!descriptorPool) {
-    SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                 "Vulkan: vkCreateDescriptorPool failed");
-    vkDestroyFence(device, fence, nullptr);
     vkFreeCommandBuffers(device, commandPool, 1, &cmd);
     return nullptr;
   }
@@ -105,16 +67,14 @@ Device::acquireCommandBuffer(const CommandBuffer::CreateInfo &createInfo) {
                       &uniformAlloc, &ainfo) != VK_SUCCESS) {
     SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
                  "Vulkan: vmaCreateBuffer (uniform) failed");
-    vkDestroyDescriptorPool(device, descriptorPool, nullptr);
     vkDestroyFence(device, fence, nullptr);
     vkFreeCommandBuffers(device, commandPool, 1, &cmd);
     return nullptr;
   }
 
-  auto cb =
-      makePtr<CommandBuffer>(createInfo.allocator, createInfo, *this, cmd,
-                             fence, descriptorPool, uniformBuffer, uniformAlloc,
-                             ainfo.pMappedData, uniformSizeBytes, alignment);
+  auto cb = makePtr<CommandBuffer>(
+      createInfo.allocator, createInfo, *this, cmd, fence, uniformBuffer,
+      uniformAlloc, ainfo.pMappedData, uniformSizeBytes, alignment);
   cb->ensureRecording();
   return cb;
 }

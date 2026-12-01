@@ -135,9 +135,6 @@ local function common()
 	if has_config("sinen_profiler") then
 		add_defines("SINEN_MODULE_PROFILER")
 	end
-	if debug then
-		add_defines("SINEN_DEBUG_WORKING_DIRECTORY")
-	end
 	if android then
 		add_cxflags("-fPIC", { force = true })
 	elseif windows then

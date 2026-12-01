@@ -111,7 +111,7 @@ std::filesystem::path appBaseRootPath() {
 
 bool resolveAppSandboxPath(const std::filesystem::path &requested,
                                   String &resolvedPath) {
-#ifdef SINEN_DEBUG_WORKING_DIRECTORY
+#ifndef __ANDROID__
   std::error_code cwdEc;
   const std::filesystem::path workingRoot =
       normalizeFsPath(std::filesystem::current_path(cwdEc));

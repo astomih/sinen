@@ -150,7 +150,7 @@ void PBRRenderer::drawModel(Render3DPass &pass, const Model &model,
                             const Transform &transform) {
   ZoneScopedN("PBRRenderer::drawModel");
   std::optional<Buffer> skinnedWorld;
-  if (model.hasVrmAnimations()) {
+  if (model.hasSkeletalAnimation()) {
     const auto world = transform.getWorldMatrix();
     const auto bones = model.getBoneUniformBuffer();
     // Keep the world matrix and joint palette in one 16 KiB vertex uniform.

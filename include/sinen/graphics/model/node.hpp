@@ -8,12 +8,19 @@
 namespace sinen {
 class NodeAnimation {
 public:
-  Array<Vec3> position;
-  Array<float> positionTime;
-  Array<Quat> rotation;
-  Array<float> rotationTime;
-  Array<Vec3> scale;
-  Array<float> scaleTime;
+  enum class Interpolation { Linear, Step, Cubic };
+
+  template <typename T> struct Track {
+    Array<T> values;
+    Array<float> times;
+    Array<Vec4> inTangents;
+    Array<Vec4> outTangents;
+    Interpolation interpolation = Interpolation::Linear;
+  };
+
+  Track<Vec3> position;
+  Track<Quat> rotation;
+  Track<Vec3> scale;
 };
 
 class Node {

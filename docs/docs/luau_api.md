@@ -119,7 +119,7 @@ end
 
 `ExternalFile` は `Texture.new`、`Model.new`、`Sound.new`、`Font.new` に直接渡せます。`read()` で読み取り専用の `Buffer` を取得することもできます。外部モデルを読み込む場合は、参照データを同梱した `.glb` や `.vrm` を使用してください。
 
-`Model.new` はアセットパス、`ExternalFile`、`Buffer` から VRM 0.x / 1.0 を読み込めます。初期姿勢と埋め込みテクスチャを使い、glTF の PBR マテリアルで描画します。
+`Model.new` はアセットパス、`ExternalFile`、`Buffer` を受け取ります。対応するモデル形式は glTF 2.0（`.gltf`、`.glb`）、FBX（`.fbx`）、VRM 0.x / 1.0（`.vrm`）です。VRM は初期姿勢と埋め込みテクスチャを使い、glTF の PBR マテリアルで描画します。
 
 VRM に骨格アニメーションを適用するには、VRM と同じノード名とローカル座標系に変換したアニメーションを GLB として用意し、`animationPath` にアセットパスを指定します。読み込み完了後に `playAnimation` で名前付きクリップを先頭から再生し、`update` にデルタ秒を渡してループを進めます。指定した名前が見つからない場合、`playAnimation` は `false` を返します。
 

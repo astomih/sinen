@@ -71,7 +71,6 @@ local function vendor_includes()
 		"libs/volk",
 		"libs/VulkanMemoryAllocator/include",
 		"libs/renderdoc",
-		"libs/assimp/include",
 		"libs/box2d/include",
 		"libs/box3d/include",
 		"libs/meshoptimizer/src",
@@ -95,7 +94,6 @@ local function vendor_includes()
 		"plugins/nativefs/include",
 		"tests/cpp/googletest/googletest/include",
 		generated,
-		path.join(vendor, "assimp/include"),
 		path.join(vendor, "sdl-vulkan/include-revision")
 	)
 	if slang then
@@ -179,15 +177,13 @@ for _, name in ipairs(modules) do
 	end
 	if name == "graphics" then
 		add_deps("sinen_openh264")
+		add_includedirs("libs/cgltf", "libs/ufbx", "libs/vrm")
 	end
 	target_end()
 end
 
 local function link_vendor()
-	local links = { "SDL3", "assimp", "ktx_read" }
-	if not android then
-		table.insert(links, "zlib")
-	end
+	local links = { "SDL3", "ktx_read" }
 	if slang then
 		table.insert(links, "slang-compiler")
 		if android then

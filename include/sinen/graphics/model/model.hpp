@@ -9,6 +9,7 @@
 #include <graphics/texture/texture.hpp>
 #include <math/geometry/bbox.hpp>
 #include <math/geometry/mesh.hpp>
+#include <optional>
 #include <utility>
 
 namespace sinen {
@@ -58,7 +59,7 @@ public:
   /**
    * @brief Load the model from a file
    *
-   * @brief Load a model, including glTF and VRM assets.
+   * @brief Load a glTF, FBX or VRM model.
    * @param str
    */
   void load(StringView str);
@@ -77,6 +78,9 @@ public:
   bool playAnimation(StringView name);
   void update(float delta_time);
   bool hasVrmAnimations() const { return !vrmAnimations.empty(); }
+  bool hasSkeletalAnimation() const {
+    return skeletalAnimation.owner || hasVrmAnimations();
+  }
   const AABB &getAABB() const;
   Ptr<void> data;
   Buffer getBoneUniformBuffer() const;
@@ -101,6 +105,7 @@ public:
     Mat4 offsetMatrix;
     Mat4 finalTransform;
     uint32_t index;
+    String nodeName;
   };
   static constexpr size_t shaderBoneCapacity = 256;
   using BoneMap = Hashmap<String, BoneInfo>;
@@ -111,6 +116,8 @@ public:
   void setTexture(TextureKey type, const Ptr<Texture> &texture);
 
 private:
+  void loadSource(String path, std::optional<Buffer> buffer, String formatHint,
+                  const LoadOptions &options);
   void finalizeImport(const Ptr<void> &state);
   void updateBounds();
   void clearAnimation();

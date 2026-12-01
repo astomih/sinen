@@ -23,7 +23,7 @@ end
 
 ## ビルド
 
-Sinen の描画には Vulkan 1.2 に対応したデバイスとドライバーが必要です。以下は Windows の MSVC 2026 Debug ビルドの例です。
+Sinen の描画には Vulkan 1.2 に対応したデバイスとドライバーが必要です。以下の Windows Debug ビルドには、Visual Studio 2026 の C++ ツールチェーン、xmake、CMake、Ninja、Vulkan SDK が必要です。
 
 ```bat
 git submodule update --init --recursive
@@ -31,9 +31,7 @@ build\generate_msvc2026-debug.bat
 build\build_msvc2026-debug.bat
 ```
 
-Android は `build\generate_android.bat` と `build\build_android.bat` でビルドできます。Android の Slang ビルドには Windows 側で生成するホストツールが必要です。
-
-SDL、Assimp、KTX、Slang は、xmake が固定された submodule の CMake 定義を使って準備します。そのため、対象プラットフォームのツールチェーンに加えて CMake と Ninja が必要です。Windows のビルドには Vulkan SDK も必要です。
+Android をビルドする場合は、`ANDROID_NDK_ROOT` に Android NDK のパスを設定し、上の Windows Debug ビルドに続けて `build\generate_android.bat` と `build\build_android.bat` を実行します。
 
 ## ゲーム
 

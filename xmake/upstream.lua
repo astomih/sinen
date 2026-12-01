@@ -21,23 +21,29 @@ function main(target)
 	local cmake = assert(find_tool("cmake"), "CMake is required by the upstream submodules").program
 	local jobs = tostring(option.get("jobs") or os.default_njob())
 	local common = {
-		"-G", "Ninja", "-DCMAKE_BUILD_TYPE=" .. mode,
+		"-G",
+		"Ninja",
+		"-DCMAKE_BUILD_TYPE=" .. mode,
 		"-DBUILD_SHARED_LIBS=" .. (android and "ON" or "OFF"),
-		"-DCMAKE_POLICY_VERSION_MINIMUM=3.5", "-DCMAKE_POSITION_INDEPENDENT_CODE=ON"
+		"-DCMAKE_POLICY_VERSION_MINIMUM=3.5",
+		"-DCMAKE_POSITION_INDEPENDENT_CODE=ON",
 	}
 	if windows then
 		envs.VSLANG = "1033"
 	elseif android then
 		local ndk = config.get("ndk") or os.getenv("ANDROID_NDK_ROOT") or os.getenv("ANDROID_NDK_HOME")
 		assert(ndk, "Use --ndk or set ANDROID_NDK_ROOT")
-		table.join2(common, {"-DCMAKE_TOOLCHAIN_FILE=" .. path.join(ndk, "build/cmake/android.toolchain.cmake"),
-			"-DANDROID_ABI=" .. target:arch(), "-DANDROID_PLATFORM=android-" .. (config.get("ndk_sdkver") or "28"),
-			"-DANDROID_STL=c++_static"})
+		table.join2(common, {
+			"-DCMAKE_TOOLCHAIN_FILE=" .. path.join(ndk, "build/cmake/android.toolchain.cmake"),
+			"-DANDROID_ABI=" .. target:arch(),
+			"-DANDROID_PLATFORM=android-" .. (config.get("ndk_sdkver") or "28"),
+			"-DANDROID_STL=c++_static",
+		})
 	end
 
 	local function build(name, source, options, ...)
 		local dir = path.join(vendor, name)
-		local args = table.join({"-S", path.join(root, source), "-B", dir}, common)
+		local args = table.join({ "-S", path.join(root, source), "-B", dir }, common)
 		for _, key in ipairs(table.orderkeys(options)) do
 			table.insert(args, "-D" .. key .. "=" .. options[key])
 		end
@@ -45,13 +51,12 @@ function main(target)
 		local signature = table.concat(args, "\n")
 		if not os.isfile(path.join(dir, "build.ninja")) or not os.isfile(stamp) or io.readfile(stamp) ~= signature then
 			cprint("${bright}configuring %s", name)
-			os.vrunv(cmake, args, {envs = envs})
+			os.vrunv(cmake, args, { envs = envs })
 			io.writefile(stamp, signature)
 		end
-		local targets = {...}
+		local targets = { ... }
 		if #targets > 0 then
-			os.vrunv(cmake, table.join({"--build", dir, "--parallel", jobs, "--target"}, targets),
-				{envs = envs})
+			os.vrunv(cmake, table.join({ "--build", dir, "--parallel", jobs, "--target" }, targets), { envs = envs })
 		end
 		return dir
 	end
@@ -64,39 +69,46 @@ function main(target)
 		local filename = windows and (name .. ".lib") or ("lib" .. name .. (android and ".so" or ".a"))
 		copy_if_changed(files[1], path.join(libdir, filename))
 	end
-	local debug_suffix = windows and mode == "Debug" and "d" or ""
 	local sdl = build("sdl-vulkan", "libs/SDL", {
-		SDL_STATIC = android and "OFF" or "ON", SDL_SHARED = android and "ON" or "OFF",
-		SDL_GPU = "OFF", SDL_RENDER = "OFF", SDL_VULKAN = "ON",
-		SDL_TEST_LIBRARY = "OFF", SDL_TESTS = "OFF", SDL_EXAMPLES = "OFF", SDL_INSTALL = "OFF"
+		SDL_STATIC = android and "OFF" or "ON",
+		SDL_SHARED = android and "ON" or "OFF",
+		SDL_GPU = "OFF",
+		SDL_RENDER = "OFF",
+		SDL_VULKAN = "ON",
+		SDL_TEST_LIBRARY = "OFF",
+		SDL_TESTS = "OFF",
+		SDL_EXAMPLES = "OFF",
+		SDL_INSTALL = "OFF",
 	}, android and "SDL3-shared" or "SDL3-static")
 	stage(sdl, windows and "SDL3-static.lib" or android and "libSDL3.so" or "libSDL3.a", "SDL3")
 
-	local assimp = build("assimp", "libs/assimp", {
-		ASSIMP_BUILD_ZLIB = "ON", ASSIMP_BUILD_ASSIMP_TOOLS = "OFF", ASSIMP_BUILD_TESTS = "OFF",
-		ASSIMP_BUILD_ALL_EXPORTERS_BY_DEFAULT = "OFF", ASSIMP_WARNINGS_AS_ERRORS = "OFF", ASSIMP_INSTALL = "OFF"
-	}, "assimp")
-	stage(assimp, windows and "lib/assimp*.lib" or android and "bin/libassimp.so" or "lib/libassimp.a", "assimp")
-	if not android then
-		stage(assimp, windows and ("contrib/zlib/zlibstatic" .. debug_suffix .. ".lib") or "contrib/zlib/libzlibstatic.a", "zlib")
-	end
-
 	local ktx = build("ktx", "libs/ktx-software", {
-		KTX_FEATURE_JS = "OFF", KTX_FEATURE_TESTS = "OFF", KTX_FEATURE_LOADTEST_APPS = "OFF",
-		LIBKTX_FEATURE_KTX1 = "ON", LIBKTX_FEATURE_KTX2 = "ON", LIBKTX_FEATURE_VK_UPLOAD = "ON",
-		LIBKTX_FEATURE_GL_UPLOAD = "ON", LIBKTX_VERSION_FULL = "OFF", CMAKE_DISABLE_FIND_PACKAGE_Perl = "ON"
+		KTX_FEATURE_JS = "OFF",
+		KTX_FEATURE_TESTS = "OFF",
+		KTX_FEATURE_LOADTEST_APPS = "OFF",
+		LIBKTX_FEATURE_KTX1 = "ON",
+		LIBKTX_FEATURE_KTX2 = "ON",
+		LIBKTX_FEATURE_VK_UPLOAD = "ON",
+		LIBKTX_FEATURE_GL_UPLOAD = "ON",
+		LIBKTX_VERSION_FULL = "OFF",
+		CMAKE_DISABLE_FIND_PACKAGE_Perl = "ON",
 	}, "ktx_read")
 	stage(ktx, windows and "lib/ktx_read*.lib" or android and "lib/libktx_read.so" or "lib/libktx_read.a", "ktx_read")
 
 	if target:values("sinen.slang") then
-		local options = {SLANG_LIB_TYPE = "SHARED",
-			SLANG_RHI_ENABLE = "OFF", SLANG_ENABLE_SLANG_RHI = "OFF", SLANG_ENABLE_SLANG_PROXY = "OFF",
-			SLANG_EXCLUDE_DAWN = "ON", SLANG_EXCLUDE_TINT = "ON",
+		local options = {
+			SLANG_LIB_TYPE = "SHARED",
+			SLANG_RHI_ENABLE = "OFF",
+			SLANG_ENABLE_SLANG_RHI = "OFF",
+			SLANG_ENABLE_SLANG_PROXY = "OFF",
+			SLANG_EXCLUDE_DAWN = "ON",
+			SLANG_EXCLUDE_TINT = "ON",
 			SLANG_EMBED_CORE_MODULE = android and "OFF" or "ON",
-			SLANG_EMBED_CORE_MODULE_SOURCE = android and "ON" or "OFF"}
-		local disabled = {"GFX", "SLANGD", "SLANGC", "SLANGI", "TESTS", "EXAMPLES", "REPLAYER", "DXIL"}
+			SLANG_EMBED_CORE_MODULE_SOURCE = android and "ON" or "OFF",
+		}
+		local disabled = { "GFX", "SLANGD", "SLANGC", "SLANGI", "TESTS", "EXAMPLES", "REPLAYER", "DXIL" }
 		if android then
-			table.join2(disabled, {"CUDA", "OPTIX", "NVAPI", "SLANGRT", "SLANG_GLSLANG", "XLIB", "AFTERMATH"})
+			table.join2(disabled, { "CUDA", "OPTIX", "NVAPI", "SLANGRT", "SLANG_GLSLANG", "XLIB", "AFTERMATH" })
 			options.SLANG_ENABLE_PREBUILT_BINARIES = "OFF"
 			options.SLANG_SLANG_LLVM_FLAVOR = "DISABLE"
 		end

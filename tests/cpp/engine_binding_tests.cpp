@@ -1,5 +1,8 @@
+#include "graphics/model/model_import.hpp"
 #include "script/bindings/luaapi.hpp"
+#include <chrono>
 #include <filesystem>
+#include <fstream>
 #include <graphics/font/font.hpp>
 #include <graphics/video/video.hpp>
 #include <gtest/gtest.h>
@@ -24,6 +27,43 @@ protected:
   }
 };
 } // namespace
+
+TEST(ModelImport, ReadsExternalGltfBufferThroughAssetReader) {
+  const auto suffix =
+      std::chrono::steady_clock::now().time_since_epoch().count();
+  const auto filename = "sinen-model-test-" + std::to_string(suffix) + ".bin";
+  struct TemporaryBuffer {
+    std::filesystem::path path;
+    ~TemporaryBuffer() {
+      std::error_code ignored;
+      std::filesystem::remove(path, ignored);
+    }
+  } buffer{filename};
+  const float vertices[] = {0, 0, 0, 1, 0, 0, 0, 1, 0};
+  {
+    std::ofstream output(buffer.path, std::ios::binary);
+    output.write(reinterpret_cast<const char *>(vertices), sizeof(vertices));
+    ASSERT_TRUE(output.good());
+  }
+  const auto source =
+      R"({"asset":{"version":"2.0"},"nodes":[{"mesh":0,"translation":[2,3,4]}],
+          "meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}],
+          "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"}],
+          "bufferViews":[{"buffer":0,"byteLength":36}],
+          "buffers":[{"byteLength":36,"uri":")" +
+      filename + R"("}]})";
+  sinen::model_import::Scene scene;
+  ASSERT_TRUE(sinen::model_import::loadGltf(
+      std::span(source.data(), source.size()), "model.gltf", {}, scene));
+  ASSERT_EQ(scene.parts.size(), 1);
+  const auto mesh = scene.parts.front().mesh.data();
+  ASSERT_EQ(mesh->indices.size(), 3);
+  ASSERT_EQ(mesh->vertices.size(), 3);
+  const auto &position = mesh->vertices.front().position;
+  EXPECT_FLOAT_EQ(position.x, 2.0f);
+  EXPECT_FLOAT_EQ(position.y, 3.0f);
+  EXPECT_FLOAT_EQ(position.z, 4.0f);
+}
 
 TEST_F(EngineBindings, MathConstructorsFieldsOperatorsAndMethods) {
   ASSERT_TRUE(run(R"(

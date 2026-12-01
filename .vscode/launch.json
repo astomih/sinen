@@ -20,6 +20,17 @@
       }
     },
     {
+      "name": "Examples-release",
+      "type": "cppvsdbg",
+      "request": "launch",
+      "program": "${workspaceFolder:sinen}/build/msvc2026-release/sinen",
+      "args": [],
+      "stopAtEntry": false,
+      "cwd": "${workspaceFolder:sinen}/examples",
+      "environment": [],
+      "console": "internalConsole"
+    },
+    {
       "name": "Games",
       "type": "cppvsdbg",
       "request": "launch",

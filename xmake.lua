@@ -33,8 +33,91 @@ set_showmenu(true)
 set_description("Host Slang generator directory for Android")
 option_end()
 
-includes("xmake/dependencies.lua")
+local function dependency(name, shared)
+	target(name)
+	set_kind(android and shared and "shared" or "static")
+	set_default(false)
+	set_targetdir("$(builddir)/vendor/native")
+	if windows then
+		set_runtimes(is_mode("debug") and "MDd" or "MD")
+		add_defines("_CRT_SECURE_NO_WARNINGS", "_DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR")
+	elseif android then
+		add_cxflags("-fPIC", { force = true })
+	end
+end
 
+for _, name in ipairs({ "box2d", "box3d" }) do
+	dependency(name, true)
+	set_languages("c17")
+	add_files("libs/" .. name .. "/src/*.c")
+	add_includedirs("libs/" .. name .. "/include", "libs/" .. name .. "/src")
+	if not windows then
+		add_defines("_POSIX_C_SOURCE=200809L")
+	end
+	if is_mode("debug") then
+		add_defines(name == "box2d" and "B2_ENABLE_ASSERT" or "B3_ENABLE_ASSERT")
+	end
+	target_end()
+end
+
+dependency("msdfgen-core", true)
+add_files("libs/msdfgen/core/*.cpp")
+add_includedirs("libs/msdfgen")
+add_defines("MSDFGEN_USE_CPP11", "MSDFGEN_PUBLIC=")
+target_end()
+
+dependency("meshoptimizer", false)
+add_files("libs/meshoptimizer/src/*.cpp")
+target_end()
+
+dependency("cppdap", true)
+add_includedirs("libs/cppdap/include", "libs/cppdap/third_party/json/include")
+add_files("libs/cppdap/src/*.cpp")
+remove_files(
+	"libs/cppdap/src/*_test.cpp",
+	"libs/cppdap/src/*_fuzzer.cpp",
+	"libs/cppdap/src/jsoncpp_json_serializer.cpp",
+	"libs/cppdap/src/rapid_json_serializer.cpp",
+	"libs/cppdap/src/test.cpp"
+)
+add_defines("CPPDAP_JSON_NLOHMANN=1")
+target_end()
+
+dependency("sinen_vendor_luau", false)
+local luau_modules = { "Ast", "Bytecode", "CodeGen", "Common", "Compiler", "Config", "Require", "VM" }
+for _, name in ipairs(luau_modules) do
+	add_files("libs/luau/" .. name .. "/src/*.cpp")
+	add_includedirs("libs/luau/" .. name .. "/include")
+end
+add_includedirs(
+	"libs/luau/VM/src",
+	"libs/luau-debugger/debugger/include",
+	"libs/luau-debugger/debugger/src",
+	"libs/cppdap/include",
+	"libs/cppdap/src",
+	"libs/cppdap/third_party/json/include"
+)
+add_files("libs/luau-debugger/debugger/src/**.cpp")
+add_deps("cppdap")
+target_end()
+
+if has_config("sinen_profiler") then
+	dependency("TracyClient", true)
+	add_files("libs/tracy/public/TracyClient.cpp")
+	add_defines("TRACY_ENABLE", "TRACY_ON_DEMAND", "TRACY_ONLY_LOCALHOST")
+	target_end()
+end
+
+if has_config("sinen_cpp_tests") then
+	dependency("sinen_vendor_gtest", false)
+	local gtest = "tests/cpp/googletest/googletest"
+	add_files(gtest .. "/src/gtest-all.cc")
+	add_includedirs(gtest, gtest .. "/include")
+	target_end()
+end
+
+-- Build the pinned upstream projects that provide their own CMake build.
+-- Each project gets its own build tree; there is no Sinen CMake project here.
 target("sinen_vendor")
 set_kind("phony")
 set_default(false)
@@ -42,19 +125,263 @@ set_targetdir(vendor)
 set_policy("build.fence", true)
 set_values("sinen.slang", slang)
 on_build(function(target)
-	import("upstream", { rootdir = path.join(os.projectdir(), "xmake") })
-	upstream(target)
+	local config = import("core.project.config", { anonymous = true })
+	local option = import("core.base.option", { anonymous = true })
+	local find_tool = import("lib.detect.find_tool", { anonymous = true })
+
+	local function copy_if_changed(source, destination)
+		if not os.isfile(destination) or os.mtime(source) > os.mtime(destination) then
+			os.cp(source, destination)
+		end
+	end
+
+	local root = os.projectdir()
+	local vendor = target:targetdir()
+	local windows = target:is_plat("windows")
+	local android = target:is_plat("android")
+	local mode = config.mode() == "debug" and "Debug" or "Release"
+	local toolchain = target:toolchain(windows and "msvc" or "ndk")
+	local envs = toolchain and table.copy(toolchain:runenvs()) or {}
+	local cmake = assert(find_tool("cmake"), "CMake is required by the upstream submodules").program
+	local jobs = tostring(option.get("jobs") or os.default_njob())
+	local common = {
+		"-G",
+		"Ninja",
+		"-DCMAKE_BUILD_TYPE=" .. mode,
+		"-DBUILD_SHARED_LIBS=" .. (android and "ON" or "OFF"),
+		"-DCMAKE_POLICY_VERSION_MINIMUM=3.5",
+		"-DCMAKE_POSITION_INDEPENDENT_CODE=ON",
+	}
+	if windows then
+		envs.VSLANG = "1033"
+	elseif android then
+		local ndk = config.get("ndk") or os.getenv("ANDROID_NDK_ROOT") or os.getenv("ANDROID_NDK_HOME")
+		assert(ndk, "Use --ndk or set ANDROID_NDK_ROOT")
+		table.join2(common, {
+			"-DCMAKE_TOOLCHAIN_FILE=" .. path.join(ndk, "build/cmake/android.toolchain.cmake"),
+			"-DANDROID_ABI=" .. target:arch(),
+			"-DANDROID_PLATFORM=android-" .. (config.get("ndk_sdkver") or "28"),
+			"-DANDROID_STL=c++_static",
+		})
+	end
+
+	local function build(name, source, options, ...)
+		local dir = path.join(vendor, name)
+		local args = table.join({ "-S", path.join(root, source), "-B", dir }, common)
+		for _, key in ipairs(table.orderkeys(options)) do
+			table.insert(args, "-D" .. key .. "=" .. options[key])
+		end
+		local stamp = path.join(dir, "xmake-configure.txt")
+		local signature = table.concat(args, "\n")
+		if not os.isfile(path.join(dir, "build.ninja")) or not os.isfile(stamp) or io.readfile(stamp) ~= signature then
+			cprint("${bright}configuring %s", name)
+			os.vrunv(cmake, args, { envs = envs })
+			io.writefile(stamp, signature)
+		end
+		local targets = { ... }
+		if #targets > 0 then
+			os.vrunv(cmake, table.join({ "--build", dir, "--parallel", jobs, "--target" }, targets), { envs = envs })
+		end
+		return dir
+	end
+
+	local libdir = path.join(vendor, "link")
+	os.mkdir(libdir)
+	local function stage(dir, pattern, name)
+		local files = os.files(path.join(dir, pattern))
+		assert(#files == 1, "Expected one upstream artifact matching %s in %s, found %d", pattern, dir, #files)
+		local filename = windows and (name .. ".lib") or ("lib" .. name .. (android and ".so" or ".a"))
+		copy_if_changed(files[1], path.join(libdir, filename))
+	end
+	local sdl = build("sdl-vulkan", "libs/SDL", {
+		SDL_STATIC = android and "OFF" or "ON",
+		SDL_SHARED = android and "ON" or "OFF",
+		SDL_GPU = "OFF",
+		SDL_RENDER = "OFF",
+		SDL_VULKAN = "ON",
+		SDL_TEST_LIBRARY = "OFF",
+		SDL_TESTS = "OFF",
+		SDL_EXAMPLES = "OFF",
+		SDL_INSTALL = "OFF",
+	}, android and "SDL3-shared" or "SDL3-static")
+	stage(sdl, windows and "SDL3-static.lib" or android and "libSDL3.so" or "libSDL3.a", "SDL3")
+
+	local ktx = build("ktx", "libs/ktx-software", {
+		KTX_FEATURE_JS = "OFF",
+		KTX_FEATURE_TESTS = "OFF",
+		KTX_FEATURE_LOADTEST_APPS = "OFF",
+		LIBKTX_FEATURE_KTX1 = "ON",
+		LIBKTX_FEATURE_KTX2 = "ON",
+		LIBKTX_FEATURE_VK_UPLOAD = "ON",
+		LIBKTX_FEATURE_GL_UPLOAD = "ON",
+		LIBKTX_VERSION_FULL = "OFF",
+		CMAKE_DISABLE_FIND_PACKAGE_Perl = "ON",
+	}, "ktx_read")
+	stage(ktx, windows and "lib/ktx_read*.lib" or android and "lib/libktx_read.so" or "lib/libktx_read.a", "ktx_read")
+
+	if target:values("sinen.slang") then
+		local options = {
+			SLANG_LIB_TYPE = "SHARED",
+			SLANG_RHI_ENABLE = "OFF",
+			SLANG_ENABLE_SLANG_RHI = "OFF",
+			SLANG_ENABLE_SLANG_PROXY = "OFF",
+			SLANG_EXCLUDE_DAWN = "ON",
+			SLANG_EXCLUDE_TINT = "ON",
+			SLANG_EMBED_CORE_MODULE = android and "OFF" or "ON",
+			SLANG_EMBED_CORE_MODULE_SOURCE = android and "ON" or "OFF",
+		}
+		local disabled = { "GFX", "SLANGD", "SLANGC", "SLANGI", "TESTS", "EXAMPLES", "REPLAYER", "DXIL" }
+		if android then
+			table.join2(disabled, { "CUDA", "OPTIX", "NVAPI", "SLANGRT", "SLANG_GLSLANG", "XLIB", "AFTERMATH" })
+			options.SLANG_ENABLE_PREBUILT_BINARIES = "OFF"
+			options.SLANG_SLANG_LLVM_FLAVOR = "DISABLE"
+		end
+		for _, feature in ipairs(disabled) do
+			options["SLANG_ENABLE_" .. feature] = "OFF"
+		end
+		if windows then
+			options.CMAKE_C_FLAGS = "/utf-8"
+		end
+		local generators = config.get("sinen_slang_generators")
+		if not generators or #generators == 0 then
+			generators = os.getenv("SINEN_SLANG_GENERATORS_PATH")
+		end
+		if android and generators and #generators > 0 then
+			options.SLANG_GENERATORS_PATH = path.absolute(generators, root)
+		end
+		local dir = build("slang", "plugins/shader_compiler/libs/slang", options, "slang")
+		if windows then
+			stage(dir, mode .. "/lib/slang-compiler*.lib", "slang-compiler")
+			local dll = assert(os.files(path.join(dir, mode, "bin/slang-compiler*.dll"))[1], "No Slang compiler DLL")
+			copy_if_changed(dll, path.join(path.directory(vendor), path.filename(dll)))
+		else
+			stage(dir, mode .. "/lib/libslang-compiler.so", "slang-compiler")
+			stage(dir, "external/miniz/libminiz.so", "miniz")
+		end
+	end
 end)
 target_end()
 
+-- Generate the license report from the pinned sources.
 target("sinen_licenses")
 set_kind("phony")
 set_default(false)
 set_policy("build.fence", true)
 set_targetdir(generated)
 on_build(function(target)
-	import("licenses", { rootdir = path.join(os.projectdir(), "xmake") })
-	licenses(path.join(target:targetdir(), "licenses_data.hpp"))
+	local entries = {
+		{ "Sinen", "https://github.com/astomih/sinen", "LICENSE.md", 0, "" },
+		{ "SDL", "https://github.com/libsdl-org/SDL", "libs/SDL/LICENSE.txt", 0, "" },
+		{ "cgltf", "https://github.com/jkuhlmann/cgltf", "libs/cgltf/LICENSE", 0, "" },
+		{ "ufbx", "https://github.com/ufbx/ufbx", "libs/ufbx/LICENSE", 0, "" },
+		{ "VRM.h", "https://github.com/infosia/VRM.h", "libs/vrm/LICENSE", 0, "" },
+		{ "JSON for Modern C++", "https://github.com/nlohmann/json", "libs/vrm/nlohmann/LICENSE.MIT", 0, "" },
+		{ "Box2D", "https://github.com/erincatto/box2d", "libs/box2d/LICENSE", 0, "" },
+		{ "Box3D", "https://github.com/erincatto/box3d", "libs/box3d/LICENSE", 0, "" },
+		{ "cppdap", "https://github.com/google/cppdap", "libs/cppdap/LICENSE", 0, "" },
+		{ "KTX-Software", "https://github.com/KhronosGroup/KTX-Software", "libs/ktx-software/LICENSE.md", 0, "" },
+		{ "KTX-Software NOTICE", "https://github.com/KhronosGroup/KTX-Software", "libs/ktx-software/NOTICE.md", 0, "" },
+		{ "Luau", "https://github.com/luau-lang/luau", "libs/luau/LICENSE.txt", 0, "" },
+		{
+			"Luau Debugger",
+			"https://github.com/sssooonnnggg/luau-debugger",
+			"",
+			0,
+			"No license file is distributed in the pinned source revision.",
+		},
+		{ "meshoptimizer", "https://github.com/zeux/meshoptimizer", "libs/meshoptimizer/LICENSE.md", 0, "" },
+		{ "miniaudio", "https://github.com/mackron/miniaudio", "libs/miniaudio/LICENSE", 0, "" },
+		{ "OpenH264", "https://github.com/cisco/openh264", "libs/openh264/LICENSE", 0, "" },
+		{ "minimp4", "https://github.com/lieff/minimp4", "libs/minimp4/LICENSE", 0, "" },
+		{ "msdfgen", "https://github.com/Chlumsky/msdfgen", "libs/msdfgen/LICENSE.txt", 0, "" },
+		{ "RapidJSON", "https://github.com/Tencent/rapidjson", "libs/rapidjson/license.txt", 0, "" },
+		{
+			"RenderDoc API",
+			"https://github.com/baldurk/renderdoc",
+			"libs/renderdoc/renderdoc_app.h",
+			23,
+			"MIT license for the in-application API header.",
+		},
+		{ "Slang", "https://github.com/shader-slang/slang", "plugins/shader_compiler/libs/slang/LICENSE", 0, "" },
+		{ "SPIRV-Reflect", "https://github.com/KhronosGroup/SPIRV-Reflect", "libs/spirv-reflect/LICENSE", 0, "" },
+		{ "stb", "https://github.com/nothings/stb", "libs/stb/LICENSE", 0, "" },
+		{
+			"TinyEXR",
+			"https://github.com/syoyo/tinyexr",
+			"libs/tinyexr/tinyexr.h",
+			68,
+			"License notices extracted from the beginning of tinyexr.h.",
+		},
+		{
+			"TLSF",
+			"https://github.com/mattconte/tlsf",
+			"libs/tlsf/tlsf.h",
+			40,
+			"License notice extracted from the beginning of tlsf.h.",
+		},
+		{ "Tracy", "https://github.com/wolfpld/tracy", "libs/tracy/LICENSE", 0, "" },
+		{ "volk", "https://github.com/zeux/volk", "libs/volk/LICENSE.md", 0, "" },
+		{
+			"Vulkan Memory Allocator",
+			"https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator",
+			"libs/VulkanMemoryAllocator/LICENSE.txt",
+			0,
+			"",
+		},
+	}
+
+	local output = path.join(target:targetdir(), "licenses_data.hpp")
+	local root = os.projectdir()
+	local lines = {}
+	for _, entry in ipairs(entries) do
+		local name, url, file, max_lines, note = table.unpack(entry)
+		local input = path.join(root, file)
+		local license = ""
+		if file ~= "" and os.isfile(input) then
+			license = io.readfile(input, { encoding = "binary" })
+			if max_lines > 0 then
+				local excerpt = {}
+				for line in license:gmatch("[^\r\n]+") do
+					table.insert(excerpt, line)
+					if #excerpt == max_lines then
+						break
+					end
+				end
+				license = table.concat(excerpt, "\n") .. "\n"
+			end
+		end
+		local hex = license:gsub(".", function(char)
+			return string.format("%02x", char:byte())
+		end)
+		local chunks = {}
+		for index = 0, 3 do
+			table.insert(chunks, string.format("%q", hex:sub(index * 8000 + 1, (index + 1) * 8000)))
+		end
+		table.insert(
+			lines,
+			string.format("    {%q, %q, %q, %q, {%s}},", name, url, file, note, table.concat(chunks, ", "))
+		)
+	end
+	local content = [[#pragma once
+
+#include <array>
+#include <string_view>
+
+namespace sinen::license_data {
+struct EmbeddedLicense {
+  std::string_view name;
+  std::string_view url;
+  std::string_view source;
+  std::string_view note;
+  std::array<std::string_view, 4> textHexChunks;
+};
+
+inline constexpr EmbeddedLicense entries[] = {
+]] .. table.concat(lines, "\n") .. "\n};\n} // namespace sinen::license_data\n"
+	if not os.isfile(output) or io.readfile(output) ~= content then
+		os.mkdir(path.directory(output))
+		io.writefile(output, content)
+	end
 end)
 target_end()
 
@@ -507,8 +834,33 @@ if android then
 		add_deps("TracyClient")
 	end
 	on_build(function(target)
-		import("android_stage", { rootdir = path.join(os.projectdir(), "xmake") })
-		android_stage(target)
+		local app = target:dep("sinen")
+		local abi = target:arch()
+		local destination = path.join(os.projectdir(), "build/android/app/src/main/jniLibs", abi)
+		local upstream = path.join(app:targetdir(), "vendor/upstream/link")
+		os.mkdir(destination)
+		for _, name in ipairs({
+			"sinen",
+			"box2d",
+			"box3d",
+			"msdfgen-core",
+			"cppdap",
+			"TracyClient",
+			"sinen_plugin_shader_compiler",
+		}) do
+			local dep = target:dep(name)
+			if dep then
+				os.cp(dep:targetfile(), destination)
+			end
+		end
+		for _, name in ipairs({ "SDL3", "ktx_read" }) do
+			os.cp(path.join(upstream, "lib" .. name .. ".so"), destination)
+		end
+		if target:dep("sinen_plugin_shader_compiler") then
+			for _, name in ipairs({ "slang-compiler", "miniz" }) do
+				os.cp(path.join(upstream, "lib" .. name .. ".so"), destination)
+			end
+		end
 	end)
 	target_end()
 end

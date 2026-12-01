@@ -1,15 +1,12 @@
 #include <gpu/shader/builtin_shader.hpp>
-#include <graphics/graphics.hpp>
 
-#include <gpu/shader/shader_bundle.hpp>
-
-#include "default/cubemap.frag.snb.hpp"
-#include "default/cubemap.vert.snb.hpp"
-#include "default/font.frag.snb.hpp"
-#include "default/rect_color.frag.snb.hpp"
-#include "default/shader.frag.snb.hpp"
-#include "default/shader.vert.snb.hpp"
-#include "default/shader_instance.vert.snb.hpp"
+#include "default/cubemap.frag.spv.hpp"
+#include "default/cubemap.vert.spv.hpp"
+#include "default/font.frag.spv.hpp"
+#include "default/rect_color.frag.spv.hpp"
+#include "default/shader.frag.spv.hpp"
+#include "default/shader.vert.spv.hpp"
+#include "default/shader_instance.vert.spv.hpp"
 
 namespace sinen {
 static Shader defaultVS;
@@ -20,50 +17,28 @@ static Shader rectFS;
 static Shader cubemapVS;
 static Shader cubemapFS;
 
-Shader BuiltinShader::createFromBundle(const unsigned char *bundleData,
-                                       size_t bundleSize, ShaderStage stage) {
-  auto *allocator = GlobalAllocator::get();
-  auto device = Graphics::getDevice();
-  if (!device) {
-    return Shader();
-  }
-  auto entry = ShaderBundle::select(
-      StringView(reinterpret_cast<const char *>(bundleData), bundleSize), stage,
-      ShaderFormat::SPIRV);
-  if (!entry) {
-    return Shader();
-  }
-
-  gpu::Shader::CreateInfo info{};
-  info.allocator = allocator;
-  info.size = entry->code.size();
-  info.data = entry->code.data();
-  info.entrypoint = "main";
-  info.format = entry->format;
-  info.stage = entry->stage;
-  info.numSamplers = entry->numSamplers;
-  info.numStorageBuffers = entry->numStorageBuffers;
-  info.numStorageTextures = entry->numStorageTextures;
-  info.numUniformBuffers = entry->numUniformBuffers;
-  return Shader(device->createShader(info));
+Shader BuiltinShader::createFromSpirv(const unsigned char *code, size_t size,
+                                      ShaderStage stage) {
+  return Shader::fromSpirv(
+      StringView(reinterpret_cast<const char *>(code), size), stage);
 }
 
 bool BuiltinShader::initialize() {
-  defaultVS = createFromBundle(shader_vert_snb, shader_vert_snb_len,
-                               ShaderStage::Vertex);
+  defaultVS = createFromSpirv(shader_vert_spv, shader_vert_spv_len,
+                              ShaderStage::Vertex);
   defaultInstancedVS =
-      createFromBundle(shader_instance_vert_snb, shader_instance_vert_snb_len,
-                       ShaderStage::Vertex);
-  defaultFS = createFromBundle(shader_frag_snb, shader_frag_snb_len,
-                               ShaderStage::Fragment);
+      createFromSpirv(shader_instance_vert_spv, shader_instance_vert_spv_len,
+                      ShaderStage::Vertex);
+  defaultFS = createFromSpirv(shader_frag_spv, shader_frag_spv_len,
+                              ShaderStage::Fragment);
   fontFS =
-      createFromBundle(font_frag_snb, font_frag_snb_len, ShaderStage::Fragment);
-  rectFS = createFromBundle(rect_color_frag_snb, rect_color_frag_snb_len,
-                            ShaderStage::Fragment);
-  cubemapVS = createFromBundle(cubemap_vert_snb, cubemap_vert_snb_len,
-                               ShaderStage::Vertex);
-  cubemapFS = createFromBundle(cubemap_frag_snb, cubemap_frag_snb_len,
-                               ShaderStage::Fragment);
+      createFromSpirv(font_frag_spv, font_frag_spv_len, ShaderStage::Fragment);
+  rectFS = createFromSpirv(rect_color_frag_spv, rect_color_frag_spv_len,
+                           ShaderStage::Fragment);
+  cubemapVS = createFromSpirv(cubemap_vert_spv, cubemap_vert_spv_len,
+                              ShaderStage::Vertex);
+  cubemapFS = createFromSpirv(cubemap_frag_spv, cubemap_frag_spv_len,
+                              ShaderStage::Fragment);
 
   return true;
 }

@@ -101,15 +101,16 @@ if(TARGET sinen_gpu)
     add_dependencies(sinen_renderdoc_tests sinen_test_renderdoc)
     add_test(NAME sinen_renderdoc_tests COMMAND sinen_renderdoc_tests)
   endif()
-  add_executable(sinen_shader_bundle_tests shader_bundle_tests.cpp)
-  target_link_libraries(sinen_shader_bundle_tests
+  add_executable(sinen_spirv_shader_tests spirv_shader_tests.cpp)
+  target_include_directories(sinen_spirv_shader_tests PRIVATE ${SINEN_SOURCE_DIR}/src)
+  target_link_libraries(sinen_spirv_shader_tests
                         PRIVATE sinen_gpu GTest::gtest_main)
   target_compile_definitions(
-    sinen_shader_bundle_tests
+    sinen_spirv_shader_tests
     PRIVATE SINEN_TEST_SOURCE_DIR="${SINEN_SOURCE_DIR}")
-  set_property(TARGET sinen_shader_bundle_tests PROPERTY CXX_STANDARD 23)
+  set_property(TARGET sinen_spirv_shader_tests PROPERTY CXX_STANDARD 23)
 
-  add_test(NAME sinen_shader_bundle_tests COMMAND sinen_shader_bundle_tests)
+  add_test(NAME sinen_spirv_shader_tests COMMAND sinen_spirv_shader_tests)
 endif()
 
 if(TARGET sinen_script)

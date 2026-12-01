@@ -33,6 +33,7 @@ local entries = {
 		"MIT license for the in-application API header.",
 	},
 	{ "Slang", "https://github.com/shader-slang/slang", "plugins/shader_compiler/libs/slang/LICENSE", 0, "" },
+	{ "SPIRV-Reflect", "https://github.com/KhronosGroup/SPIRV-Reflect", "libs/spirv-reflect/LICENSE", 0, "" },
 	{ "stb", "https://github.com/nothings/stb", "libs/stb/LICENSE", 0, "" },
 	{
 		"TinyEXR",

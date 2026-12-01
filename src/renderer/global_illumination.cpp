@@ -13,7 +13,7 @@
 
 namespace sinen {
 namespace {
-#include <gpu/shader/default/renderer_gi.comp.snb.hpp>
+#include <gpu/shader/default/renderer_gi.comp.spv.hpp>
 constexpr float pi = 3.14159265358979323846f;
 constexpr float epsilon = 0.0001f;
 const std::array<Vec3, 6> axes = {Vec3(1, 0, 0), Vec3(-1, 0, 0),
@@ -312,8 +312,8 @@ bool GlobalIllumination::initializeRealtime(const Vec3 &lo, const Vec3 &hi,
       extent.y <= epsilon || extent.z <= epsilon || nx < 2 || ny < 2 ||
       nz < 2 || nx > 32 || ny > 32 || nz > 32 || bounces < 1 || bounces > 4)
     return false;
-  auto shader = BuiltinShader::createFromBundle(
-      renderer_gi_comp_snb, renderer_gi_comp_snb_len, ShaderStage::Compute);
+  auto shader = BuiltinShader::createFromSpirv(
+      renderer_gi_comp_spv, renderer_gi_comp_spv_len, ShaderStage::Compute);
   if (!shader.getRaw())
     return false;
   auto state = std::make_shared<RealtimeState>();

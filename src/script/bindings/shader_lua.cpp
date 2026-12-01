@@ -39,6 +39,20 @@ static int lShaderCompileAndLoad(lua_State *L) {
   return 1;
 }
 
+static int lShaderFromSpirv(lua_State *L) {
+  size_t size = 0;
+  const char *code = luaL_checklstring(L, 1, &size);
+  const auto stage = static_cast<ShaderStage>(luaL_checkinteger(L, 2));
+  auto shader = makePtr<Shader>(
+      GlobalAllocator::get(), Shader::fromSpirv(StringView(code, size), stage));
+  if (!shader->isReady()) {
+    shader.reset();
+    return luaLError2(L, "sn.Shader.fromSpirv could not create the shader");
+  }
+  udPushPtr<Shader>(L, std::move(shader));
+  return 1;
+}
+
 static auto lShaderGetCode(Ptr<Shader> &s) { return s->getCode(); }
 
 static auto lShaderIsReady(Ptr<Shader> &s) { return s->isReady(); }
@@ -98,6 +112,7 @@ void registerShader(luau::table &sn) {
   shader.raw_method<lShaderGetTextureBindings>("getTextureBindings");
 
   shader.raw_static_function<lShaderNew>("new");
+  shader.raw_static_function<lShaderFromSpirv>("fromSpirv");
   shader.raw_static_function<lShaderCompileAndLoad>("compileAndLoad");
 }
 } // namespace sinen

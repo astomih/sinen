@@ -351,7 +351,14 @@ Ptr<gpu::Shader> Device::createShader(const Shader::CreateInfo &createInfo) {
   VkShaderModuleCreateInfo ci{};
   ci.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
   ci.codeSize = createInfo.size;
-  ci.pCode = reinterpret_cast<const uint32_t *>(createInfo.data);
+  Array<uint32_t> alignedCode(createInfo.allocator);
+  if (reinterpret_cast<uintptr_t>(createInfo.data) % alignof(uint32_t) != 0) {
+    alignedCode.resize(createInfo.size / sizeof(uint32_t));
+    std::memcpy(alignedCode.data(), createInfo.data, createInfo.size);
+    ci.pCode = alignedCode.data();
+  } else {
+    ci.pCode = static_cast<const uint32_t *>(createInfo.data);
+  }
   VkShaderModule module = VK_NULL_HANDLE;
   if (vkCreateShaderModule(device, &ci, nullptr, &module) != VK_SUCCESS) {
     SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,

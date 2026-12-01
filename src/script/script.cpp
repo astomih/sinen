@@ -205,7 +205,6 @@ void registerSound(luau::table &);
 void registerSynth(luau::table &);
 void registerShader(luau::table &);
 void registerShaderCompilerPluginBinding(lua_State *);
-void registerShaderBundle(luau::table &);
 void registerPipeline(luau::table &);
 void registerComputeBuffer(luau::table &);
 void registerComputePipeline(luau::table &);
@@ -284,7 +283,6 @@ static void registerAll(lua_State *L) {
   registerSound(sn);
   registerSynth(sn);
   registerShader(sn);
-  registerShaderBundle(sn);
   registerPipeline(sn);
   registerComputeBuffer(sn);
   registerComputePipeline(sn);

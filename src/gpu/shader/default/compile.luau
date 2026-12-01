@@ -2,21 +2,10 @@
 
 local sn = require("@sinen")
 
-local shaderCompilerLoaded, shaderCompilerError = sn.Script.loadPlugin("shader_compiler")
-if not shaderCompilerLoaded then
-	error("Failed to load shader compiler plugin: " .. shaderCompilerError)
-end
-local ShaderCompiler = require("@sinen/plugin/shader_compiler")
-
 type SourceTask = {
 	src: string,
 	out: string,
 	stage: any,
-}
-
-type BundleTask = {
-	out: string,
-	entries: { sn.ShaderBundleEntry },
 }
 
 local sourceTasks: { SourceTask } = {
@@ -87,110 +76,31 @@ local sourceTasks: { SourceTask } = {
 	},
 }
 
-local tasks: { BundleTask } = {}
-local written = false
-
-local function formatName(format: any): string
-	if format == sn.ShaderFormat.SPIRV then
-		return "SPIR-V"
-	elseif format == sn.ShaderFormat.SPIRV_1_3 then
-		return "SPIR-V 1.3"
-	end
-	return "Unknown"
-end
-
-local function stageName(stage: any): string
-	if stage == sn.ShaderStage.Vertex then
-		return "Vertex"
-	elseif stage == sn.ShaderStage.Fragment then
-		return "Fragment"
-	elseif stage == sn.ShaderStage.Compute then
-		return "Compute"
-	end
-	return "Unknown"
-end
-
-local function symbolName(path: string): string
-	return (string.gsub(path, "[^%w]", "_"))
-end
-
-local function writeFile(path: string, data: sn.Buffer)
-	if not sn.Filesystem.write(path, data) then
-		error("Failed to open " .. path)
-	end
-end
-
-local function compileTask(task: SourceTask, format: any): sn.ShaderBundleEntry
-	sn.Log.info(
-		"Compiling "
-			.. task.out
-			.. " from "
-			.. task.src
-			.. " ("
-			.. stageName(task.stage)
-			.. ", "
-			.. formatName(format)
-			.. ")"
-	)
-	local compiled = ShaderCompiler.compile(task.src, task.stage, format)
-	if #compiled.code == 0 then
-		error("Shader compiled with empty code: " .. task.out)
-	end
-	return {
-		src = task.src,
-		stage = task.stage,
-		format = format,
-		numSamplers = compiled.numSamplers,
-		numStorageBuffers = compiled.numStorageBuffers,
-		numStorageTextures = compiled.numStorageTextures,
-		numUniformBuffers = compiled.numUniformBuffers,
-		uniformBuffers = compiled.uniformBuffers,
-		textures = compiled.textures,
-		code = compiled.code,
-	}
-end
-
-local function addBundleTask(task: SourceTask)
-	local entries = {
-		compileTask(task, sn.ShaderFormat.SPIRV),
-		compileTask(task, sn.ShaderFormat.SPIRV_1_3),
-	}
-	table.insert(tasks, {
-		out = task.out .. ".snb",
-		entries = entries,
-	})
-end
-
-local function writeTask(task: BundleTask)
-	local bundle = sn.ShaderBundle.pack(task.entries)
-	if bundle:size() == 0 then
-		error("Shader bundle is empty: " .. task.out)
-	end
-	sn.Log.info("Writing " .. task.out .. " (" .. tostring(bundle:size()) .. " bytes)")
-	writeFile(task.out, bundle)
-	sn.Log.info("Writing " .. task.out .. ".hpp")
-	writeFile(task.out .. ".hpp", bundle:toHeader(symbolName(task.out)))
-end
-
 function setup()
-	sn.Log.info("Builtin shader compile started")
-	for _, task in sourceTasks do
-		addBundleTask(task)
-	end
-	sn.Log.info("Queued " .. tostring(#tasks) .. " builtin shader compile tasks")
-end
+	local ok, err = pcall(function()
+		local loaded, loadError = sn.Script.loadPlugin("shader_compiler")
+		if not loaded then
+			error("Failed to load shader compiler plugin: " .. loadError)
+		end
+		local ShaderCompiler = require("@sinen/plugin/shader_compiler")
 
-function update()
-	if written then
-		return
+		for _, task in sourceTasks do
+			local out = task.out .. ".spv"
+			local compiled = ShaderCompiler.compile(task.src, task.stage, sn.ShaderFormat.SPIRV)
+			if #compiled.code == 0 or not sn.Filesystem.writeText(out, compiled.code) then
+				error("Failed to write " .. out)
+			end
+			local bytes = sn.Filesystem.read(out)
+			local symbol = string.gsub(out, "[^%w]", "_")
+			if not bytes or not sn.Filesystem.write(out .. ".hpp", bytes:toHeader(symbol)) then
+				error("Failed to write " .. out .. ".hpp")
+			end
+			sn.Log.info("Wrote " .. out)
+		end
+	end)
+	if not ok then
+		sn.Log.error(tostring(err))
 	end
-
-	for _, task in tasks do
-		writeTask(task)
-	end
-
-	written = true
-	sn.Log.info("Builtin shader compile finished")
 	sn.Event.quit()
 end
 

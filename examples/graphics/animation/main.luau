@@ -7,8 +7,8 @@ function setup()
 	local texture: sn.Texture = sn.Texture.new(1, 1)
 	texture:fill(sn.Color.new(1, 1, 1, 1))
 
-	local vs: sn.Shader = sn.Shader.new("skinning.vert.snb", sn.ShaderStage.Vertex)
-	local fs: sn.Shader = sn.Shader.new("skinning.frag.snb", sn.ShaderStage.Fragment)
+	local vs: sn.Shader = sn.Shader.new("skinning.vert.spv", sn.ShaderStage.Vertex)
+	local fs: sn.Shader = sn.Shader.new("skinning.frag.spv", sn.ShaderStage.Fragment)
 
 	pipeline:setVertexShader(vs)
 	pipeline:setFragmentShader(fs)

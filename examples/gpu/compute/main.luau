@@ -6,7 +6,7 @@ local threadGroupSize = 8
 
 local font: sn.Font = sn.Font.new(24)
 
-local shader: sn.Shader = sn.Shader.new("compute_image.comp.snb", sn.ShaderStage.Compute)
+local shader: sn.Shader = sn.Shader.new("compute_image.comp.spv", sn.ShaderStage.Compute)
 
 local pipeline: sn.ComputePipeline = sn.ComputePipeline.new()
 local outputBuffer: sn.ComputeBuffer = sn.ComputeBuffer.new(width * height * 4)

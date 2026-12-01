@@ -112,4 +112,4 @@ local compiled = ShaderCompiler.compile(
 )
 ```
 
-従来の `sn.Shader.compile` は廃止されています。コンパイルのみを行う場合は `require("@sinen/plugin/shader_compiler")` で取得した `ShaderCompiler.compile` を使用してください。返される `code` はバイナリ文字列で、そのまま `sn.ShaderBundle.pack` のエントリに渡せます。`sn.Shader.compileAndLoad` もこのプラグインのコンパイラサービスを使用するため、呼び出す前にプラグインをロードする必要があります。
+返される `code` は SPIR-V のバイナリ文字列です。`sn.Shader.fromSpirv(code, stage)` で読み込むか、`sn.Filesystem.writeText` で `.spv` ファイルに保存できます。保存したファイルは `sn.Shader.new(path, stage)` で読み込めます。`sn.Shader.compileAndLoad` を使う場合も、先にプラグインをロードしてください。

@@ -172,6 +172,9 @@ for _, name in ipairs(modules) do
 		add_files("libs/tlsf/tlsf.c")
 	elseif name == "platform" then
 		add_files("libs/tinyexr/deps/miniz/miniz.c")
+	elseif name == "gpu" then
+		add_includedirs("libs/spirv-reflect")
+		add_files("libs/spirv-reflect/spirv_reflect.c")
 	elseif name == "script" then
 		add_defines("SINEN_LUAU_CODEGEN")
 	end
@@ -324,7 +327,7 @@ if has_config("sinen_cpp_tests") then
 			add_deps(dep)
 		end
 		link_vendor()
-		if name == "sinen_shader_bundle_tests" then
+		if name == "sinen_spirv_shader_tests" then
 			add_defines('SINEN_TEST_SOURCE_DIR="' .. root:gsub("\\", "/") .. '"')
 		elseif name == "sinen_renderdoc_tests" then
 			add_defines(
@@ -426,8 +429,8 @@ if has_config("sinen_cpp_tests") then
 		{ "sinen_platform", "sinen_core", "sinen_math" }
 	)
 	test_target(
-		"sinen_shader_bundle_tests",
-		{ "tests/cpp/shader_bundle_tests.cpp" },
+		"sinen_spirv_shader_tests",
+		{ "tests/cpp/spirv_shader_tests.cpp" },
 		{ "sinen_gpu", "sinen_core", "sinen_math" }
 	)
 	test_target("sinen_engine_binding_tests", { "tests/cpp/engine_binding_tests.cpp" }, {

@@ -359,6 +359,7 @@ export type ShaderFormat = {
 ---   Ray query in graphics/compute shaders: set 6 = acceleration structures
 export type Shader = {
 	new: (path: string, shaderStage: ShaderStage) -> Shader,
+	fromSpirv: (code: string, shaderStage: ShaderStage) -> Shader,
 	compileAndLoad: (source: string, shaderStage: ShaderStage, shaderFormat: ShaderFormat?) -> Shader,
 	getCode: (self: Shader) -> Buffer,
 	getNumSamplers: (self: Shader) -> number,
@@ -373,23 +374,6 @@ export type Shader = {
 export type ShaderResourceBinding = {
 	name: string,
 	slot: number,
-}
-
-export type ShaderBundleEntry = {
-	stage: ShaderStage,
-	format: ShaderFormat,
-	code: Buffer | string,
-	numSamplers: number?,
-	numStorageBuffers: number?,
-	numStorageTextures: number?,
-	numUniformBuffers: number?,
-	uniformBuffers: { ShaderResourceBinding }?,
-	textures: { ShaderResourceBinding }?,
-}
-
-export type ShaderBundle = {
-	pack: (entries: { ShaderBundleEntry }) -> Buffer,
-	dumpJson: (entries: { ShaderBundleEntry }) -> string,
 }
 
 export type Font = {
@@ -1148,7 +1132,6 @@ return {
 	AABB = {} :: AABB,
 	Timer = {} :: Timer,
 	Shader = {} :: Shader,
-	ShaderBundle = {} :: ShaderBundle,
 	Font = {} :: Font,
 	TextStyle = {} :: TextStyle,
 	TextTransform = {} :: TextTransform,

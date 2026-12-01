@@ -26,9 +26,7 @@ local selectedFile: SlangFile? = nil
 local selectedStage = sn.ShaderStage.Fragment
 local selectedStageName = "Fragment"
 local selectedStageSuffix = "frag"
-local includeSPIRV = true
-local includeSPIRV13 = true
-local writeDebugJson = false
+local useSpirv13 = false
 local directoryScrollY = 0.0
 local fileScrollY = 0.0
 local status = "Select a directory and a .slang file."
@@ -85,7 +83,7 @@ local function fileStem(name: string): string
 end
 
 local function outputPath(file: SlangFile): string
-	return joinPath(currentDirectory, fileStem(file.name) .. "." .. selectedStageSuffix .. ".snb")
+	return joinPath(currentDirectory, fileStem(file.name) .. "." .. selectedStageSuffix .. ".spv")
 end
 
 local function isDirectory(path: string): boolean
@@ -128,79 +126,21 @@ local function refreshDirectory()
 	status = "Found " .. tostring(#slangFiles) .. " .slang file(s) in " .. currentDirectory
 end
 
-local function formatName(format: any): string
-	if format == sn.ShaderFormat.SPIRV then
-		return "SPIR-V"
-	elseif format == sn.ShaderFormat.SPIRV_1_3 then
-		return "SPIR-V 1.3"
-	end
-	return "Unknown"
-end
-
-local function compileEntry(file: SlangFile, format: any): sn.ShaderBundleEntry
-	sn.Log.info("Compiling " .. file.path .. " (" .. selectedStageName .. ", " .. formatName(format) .. ")")
-	local compiled = ShaderCompiler.compile(file.path, selectedStage, format)
-	if #compiled.code == 0 then
-		error("Shader compiled with empty code: " .. file.path)
-	end
-	return {
-		src = file.path,
-		stage = selectedStage,
-		format = format,
-		numSamplers = compiled.numSamplers,
-		numStorageBuffers = compiled.numStorageBuffers,
-		numStorageTextures = compiled.numStorageTextures,
-		numUniformBuffers = compiled.numUniformBuffers,
-		uniformBuffers = compiled.uniformBuffers,
-		textures = compiled.textures,
-		code = compiled.code,
-	}
-end
-
 local function compileSelected()
-	if selectedFile == nil then
+	local file = selectedFile
+	if file == nil then
 		status = "Select a .slang file first."
 		return
 	end
 
-	local formats = {}
-	if includeSPIRV then
-		table.insert(formats, sn.ShaderFormat.SPIRV)
-	end
-	if includeSPIRV13 then
-		table.insert(formats, sn.ShaderFormat.SPIRV_1_3)
-	end
-
-	if #formats == 0 then
-		status = "Enable at least one output format."
-		return
-	end
-
 	local ok, message = pcall(function()
-		local entries = {}
-		for _, format in formats do
-			table.insert(entries, compileEntry(selectedFile :: SlangFile, format))
-		end
-
-		local bundle = sn.ShaderBundle.pack(entries)
-		if bundle:size() == 0 then
-			error("Shader bundle is empty.")
-		end
-
-		local out = outputPath(selectedFile :: SlangFile)
-		if not sn.Filesystem.write(out, bundle) then
+		local format = if useSpirv13 then sn.ShaderFormat.SPIRV_1_3 else sn.ShaderFormat.SPIRV
+		local compiled = ShaderCompiler.compile(file.path, selectedStage, format)
+		local out = outputPath(file)
+		if #compiled.code == 0 or not sn.Filesystem.writeText(out, compiled.code) then
 			error("Failed to write " .. out)
 		end
-		if writeDebugJson then
-			local debugPath = out .. ".json"
-			if not sn.Filesystem.writeText(debugPath, sn.ShaderBundle.dumpJson(entries)) then
-				error("Failed to write " .. debugPath)
-			end
-		end
-		status = "Wrote " .. out .. " (" .. tostring(bundle:size()) .. " bytes)"
-		if writeDebugJson then
-			status ..= " and " .. out .. ".json"
-		end
+		status = "Wrote " .. out .. " (" .. tostring(#compiled.code) .. " bytes)"
 	end)
 
 	if not ok then
@@ -328,15 +268,7 @@ function draw()
 	)
 
 	local formatY = controlsY + 88.0
-	local formatW = (rightWidth - 6.0) / 2.0
-	includeSPIRV = sn.Gui.checkbox("SPIR-V", includeSPIRV, sn.Rect.new(rightX, formatY, formatW, 30.0))
-	includeSPIRV13 =
-		sn.Gui.checkbox("SPV 1.3", includeSPIRV13, sn.Rect.new(rightX + formatW + 6.0, formatY, formatW, 30.0))
-	writeDebugJson = sn.Gui.checkbox(
-		"Debug JSON",
-		writeDebugJson,
-		sn.Rect.new(rightX, formatY + 38.0, formatW, 30.0)
-	)
+	useSpirv13 = sn.Gui.checkbox("Target SPIR-V 1.3", useSpirv13, sn.Rect.new(rightX, formatY, rightWidth, 30.0))
 
 	local output = "Output: "
 	if selectedFile ~= nil then
@@ -344,12 +276,12 @@ function draw()
 	else
 		output ..= "(select a file)"
 	end
-	drawLabel(output, rightX, formatY + 76.0, 17)
+	drawLabel(output, rightX, formatY + 42.0, 17)
 
-	if sn.Gui.button("Compile to .snb", sn.Rect.new(rightX, formatY + 106.0, 210.0, 44.0)) then
+	if sn.Gui.button("Compile to .spv", sn.Rect.new(rightX, formatY + 72.0, 210.0, 44.0)) then
 		compileSelected()
 	end
-	if sn.Gui.button("Refresh", sn.Rect.new(rightX + 224.0, formatY + 106.0, 132.0, 44.0)) then
+	if sn.Gui.button("Refresh", sn.Rect.new(rightX + 224.0, formatY + 72.0, 132.0, 44.0)) then
 		refreshDirectory()
 	end
 

@@ -4,8 +4,8 @@
 * text=auto
 
 *.slang text eol=lf linguist-language=HLSL
-src/gpu/default/*.snb binary
-src/gpu/default/*.snb.hpp text eol=lf -diff linguist-generated=true
+*.spv binary
+src/gpu/shader/default/*.spv.hpp text eol=lf -diff linguist-generated=true
 
 ###############################################################################
 # Set default behavior for command prompt diff.

@@ -13,14 +13,14 @@
 namespace sinen {
 namespace {
 
-#include <gpu/shader/default/renderer_npr.frag.snb.hpp>
-#include <gpu/shader/default/renderer_pbr.frag.snb.hpp>
-#include <gpu/shader/default/renderer_pbr_ibl.frag.snb.hpp>
-#include <gpu/shader/default/renderer_skinned.vert.snb.hpp>
-#include <gpu/shader/default/renderer_vertex.vert.snb.hpp>
+#include <gpu/shader/default/renderer_npr.frag.spv.hpp>
+#include <gpu/shader/default/renderer_pbr.frag.spv.hpp>
+#include <gpu/shader/default/renderer_pbr_ibl.frag.spv.hpp>
+#include <gpu/shader/default/renderer_skinned.vert.spv.hpp>
+#include <gpu/shader/default/renderer_vertex.vert.spv.hpp>
 
 bool preparePipeline(Ptr<GraphicsPipeline> &pipeline,
-                     const unsigned char *fragmentBundle, size_t bundleSize,
+                     const unsigned char *fragmentCode, size_t size,
                      bool skinned = false) {
   const auto sampleCount = Graphics::getMSAASampleCount();
   if (pipeline && pipeline->get() &&
@@ -30,12 +30,12 @@ bool preparePipeline(Ptr<GraphicsPipeline> &pipeline,
     return true;
   }
 
-  auto vertex = BuiltinShader::createFromBundle(
-      skinned ? renderer_skinned_vert_snb : renderer_vertex_vert_snb,
-      skinned ? renderer_skinned_vert_snb_len : renderer_vertex_vert_snb_len,
+  auto vertex = BuiltinShader::createFromSpirv(
+      skinned ? renderer_skinned_vert_spv : renderer_vertex_vert_spv,
+      skinned ? renderer_skinned_vert_spv_len : renderer_vertex_vert_spv_len,
       ShaderStage::Vertex);
-  auto fragment = BuiltinShader::createFromBundle(fragmentBundle, bundleSize,
-                                                  ShaderStage::Fragment);
+  auto fragment =
+      BuiltinShader::createFromSpirv(fragmentCode, size, ShaderStage::Fragment);
   if (!vertex.getRaw() || !fragment.getRaw()) {
     Log::error("Failed to create renderer shaders");
     return false;
@@ -209,12 +209,11 @@ void PBRRenderer::drawModelPart(Render3DPass &pass, const Model &model,
   const bool skinned = skinnedWorld && model.animationVertexBuffer;
   auto &pipeline = useIBL ? (skinned ? skinnedIblPipeline : iblPipeline)
                           : (skinned ? skinnedDirectPipeline : directPipeline);
-  const bool ready = useIBL
-                         ? preparePipeline(pipeline, renderer_pbr_ibl_frag_snb,
-                                           renderer_pbr_ibl_frag_snb_len,
-                                           skinned)
-                         : preparePipeline(pipeline, renderer_pbr_frag_snb,
-                                           renderer_pbr_frag_snb_len, skinned);
+  const bool ready =
+      useIBL ? preparePipeline(pipeline, renderer_pbr_ibl_frag_spv,
+                               renderer_pbr_ibl_frag_spv_len, skinned)
+             : preparePipeline(pipeline, renderer_pbr_frag_spv,
+                               renderer_pbr_frag_spv_len, skinned);
   if (!ready) {
     return;
   }
@@ -314,8 +313,8 @@ void NPRRenderer::drawModel(Render3DPass &pass, const Model &model,
     return;
   }
   if (!model.vertexBuffer || !model.indexBuffer ||
-      !preparePipeline(pipeline, renderer_npr_frag_snb,
-                       renderer_npr_frag_snb_len)) {
+      !preparePipeline(pipeline, renderer_npr_frag_spv,
+                       renderer_npr_frag_spv_len)) {
     return;
   }
 

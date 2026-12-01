@@ -8,9 +8,10 @@
 #include <gpu/shader/shader_stage.hpp>
 
 #include <cstdint>
-#include <future>
+#include <functional>
 
 namespace sinen {
+struct SpirvShaderInfo;
 /**
  * @brief Shader
  *
@@ -21,7 +22,7 @@ public:
 
   Shader();
   Shader(const Ptr<gpu::Shader> &raw);
-  ~Shader();
+  static Shader fromSpirv(StringView code, ShaderStage stage);
 
   static constexpr const char *metaTableName() { return "sn.Shader"; }
 
@@ -29,7 +30,7 @@ public:
   void compileAndLoad(StringView name, ShaderStage stage);
   void compileAndLoad(StringView name, ShaderStage stage, ShaderFormat format);
 
-  bool isReady() const { return shader != nullptr; }
+  bool isReady() const;
   Ptr<gpu::Shader> getRaw();
   ShaderFormat getFormat() const;
   ShaderStage getStage() const;
@@ -49,35 +50,12 @@ public:
   };
 
 private:
-  struct ResourceBindings {
-    Array<ResourceBinding> uniformBuffers;
-    Array<ResourceBinding> textures;
-  };
+  struct Data;
+  static void createModule(Data &data, Array<char> code, SpirvShaderInfo info);
+  void loadAsync(String debugName, ShaderStage stage,
+                 std::function<Array<char>()> readCode);
 
-  struct AsyncState {
-    std::future<void> future;
-    String debugName;
-    Array<char> spirv;
-    ShaderFormat shaderFormat = ShaderFormat::SPIRV;
-    uint32_t numUniformBuffers = 0;
-    uint32_t numSamplers = 0;
-    uint32_t numStorageBuffers = 0;
-    uint32_t numStorageTextures = 0;
-    Array<ResourceBinding> uniformBuffers;
-    Array<ResourceBinding> textures;
-    ShaderStage gpuStage = ShaderStage::Vertex;
-    bool valid = true;
-  };
-  Ptr<Ptr<gpu::Shader>> shader;
-  Ptr<ResourceBindings> resourceBindings;
-  Ptr<AsyncState> async;
-  ShaderFormat format = ShaderFormat::SPIRV;
-  ShaderStage stage = ShaderStage::Vertex;
-  Array<char> code;
-  uint32_t numUniformBuffers = 0;
-  uint32_t numSamplers = 0;
-  uint32_t numStorageBuffers = 0;
-  uint32_t numStorageTextures = 0;
+  Ptr<Data> data;
 };
 } // namespace sinen
 #endif // !SINEN_SHADER_HPP

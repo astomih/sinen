@@ -11,7 +11,6 @@ nav = [
     { "C++ / Luau バインディング" = "luau_bind.md" },
     { "リファレンス" = [
         { "メモリ管理" = "memory.md" },
-        { "シェーダーバンドル形式" = "shader_bundle_format.md" },
         { "RenderDoc" = "renderdoc.md" },
     ] },
 ]
@@ -44,7 +43,6 @@ toggle.name = "ライトモードに切り替え"
 
 [project.plugins.redirects.redirect_maps]
 "ja/memory.md" = "memory.md"
-"ja/shader_bundle_format.md" = "shader_bundle_format.md"
 "ja/home.md" = "home.md"
 "ja/tutorial.md" = "tutorial.md"
 "ja/luau_api.md" = "luau_api.md"

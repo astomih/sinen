@@ -1,313 +1,198 @@
-// internal
 #include <gpu/shader/shader.hpp>
 #include <graphics/graphics.hpp>
 #include <platform/io/asset_reader.hpp>
 
+#include <core/allocator/global_allocator.hpp>
+#include <core/logger/log.hpp>
 #include <core/thread/future_poll.hpp>
 #include <core/thread/global_thread_pool.hpp>
 #include <core/thread/load_context.hpp>
 
-#include "core/allocator/global_allocator.hpp"
 #include "shader_compiler_service.hpp"
-#include <gpu/shader/shader_bundle.hpp>
+#include "spirv_shader.hpp"
 
-// external
-#include <SDL3/SDL.h>
-
+#include <algorithm>
 #include <cstring>
-#include <functional>
-#include <memory>
+#include <future>
 
 namespace sinen {
 namespace {
 
-ShaderStage toShaderStage(ShaderStage stage) {
-  switch (stage) {
-  case ShaderStage::Vertex:
-    return ShaderStage::Vertex;
-  case ShaderStage::Fragment:
-    return ShaderStage::Fragment;
-  case ShaderStage::Compute:
-    return ShaderStage::Compute;
-  case ShaderStage::RayGeneration:
-    return ShaderStage::RayGeneration;
-  case ShaderStage::AnyHit:
-    return ShaderStage::AnyHit;
-  case ShaderStage::ClosestHit:
-    return ShaderStage::ClosestHit;
-  case ShaderStage::Miss:
-    return ShaderStage::Miss;
-  case ShaderStage::Intersection:
-    return ShaderStage::Intersection;
-  case ShaderStage::Callable:
-    return ShaderStage::Callable;
-  }
-  return ShaderStage::Vertex;
+struct AsyncShader {
+  std::future<void> future;
+  String debugName;
+  Array<char> code;
+  std::optional<SpirvShaderInfo> info;
+};
+
+bool findSlot(const Array<Shader::ResourceBinding> &bindings, StringView name,
+              uint32_t &slot) {
+  const auto binding =
+      std::ranges::find(bindings, name, &Shader::ResourceBinding::name);
+  if (binding == bindings.end())
+    return false;
+  slot = binding->slot;
+  return true;
 }
 
-static void scheduleOnPreDraw(std::function<void()> f) {
-  Graphics::addPreDrawFunc(std::move(f));
-}
-
-static Array<Shader::ResourceBinding>
-copyResourceBindings(const Array<CompiledShader::ResourceBinding> &bindings) {
-  Array<Shader::ResourceBinding> result;
-  result.reserve(bindings.size());
-  for (const auto &binding : bindings) {
-    result.push_back({binding.name, binding.slot});
-  }
-  return result;
-}
 } // namespace
 
-Shader::Shader() {
-  shader = makePtr<Ptr<gpu::Shader>>();
-  resourceBindings = makePtr<ResourceBindings>();
-}
-Shader::Shader(const Ptr<gpu::Shader> &raw) {
-  shader = makePtr<Ptr<gpu::Shader>>();
-  resourceBindings = makePtr<ResourceBindings>();
-  *shader = raw;
-  if (raw != nullptr) {
-    const auto &createInfo = raw->getCreateInfo();
-    format = createInfo.format;
-    stage = toShaderStage(createInfo.stage);
-    numSamplers = createInfo.numSamplers;
-    numStorageBuffers = createInfo.numStorageBuffers;
-    numStorageTextures = createInfo.numStorageTextures;
-    numUniformBuffers = createInfo.numUniformBuffers;
+struct Shader::Data {
+  Ptr<gpu::Shader> shader;
+  Array<char> code;
+  SpirvShaderInfo info;
+  ShaderStage stage = ShaderStage::Vertex;
+};
+
+Shader::Shader() : data(makePtr<Data>(GlobalAllocator::get())) {}
+
+Shader::Shader(const Ptr<gpu::Shader> &raw) : Shader() {
+  data->shader = raw;
+  if (raw) {
+    const auto &info = raw->getCreateInfo();
+    data->stage = info.stage;
+    data->info.format = info.format;
+    data->info.numSamplers = info.numSamplers;
+    data->info.numStorageBuffers = info.numStorageBuffers;
+    data->info.numStorageTextures = info.numStorageTextures;
+    data->info.numUniformBuffers = info.numUniformBuffers;
   }
 }
-Shader::~Shader() {
-  shader.reset();
-  async.reset();
+
+void Shader::createModule(Data &data, Array<char> code, SpirvShaderInfo info) {
+  auto device = Graphics::getDevice();
+  if (!device)
+    return;
+  gpu::Shader::CreateInfo createInfo{
+      .allocator = GlobalAllocator::get(),
+      .size = code.size(),
+      .data = code.data(),
+      .entrypoint = "main",
+      .format = info.format,
+      .stage = data.stage,
+      .numSamplers = info.numSamplers,
+      .numStorageBuffers = info.numStorageBuffers,
+      .numStorageTextures = info.numStorageTextures,
+      .numUniformBuffers = info.numUniformBuffers,
+  };
+  data.shader = device->createShader(createInfo);
+  if (data.shader) {
+    data.code = std::move(code);
+    data.info = std::move(info);
+  }
 }
 
-void Shader::load(StringView vertex_shader, ShaderStage stage) {
-  this->shader.reset();
-  shader = makePtr<Ptr<gpu::Shader>>();
-  resourceBindings = makePtr<ResourceBindings>();
-  const Ptr<ResourceBindings> bindings = resourceBindings;
-  this->async = makePtr<AsyncState>();
-  const Ptr<AsyncState> state = this->async;
-  state->debugName = "Shader::load(" + String(vertex_shader) + ")";
-  this->format = ShaderFormat::SPIRV;
-  this->stage = stage;
-  this->code.clear();
-  this->numSamplers = 0;
-  this->numStorageBuffers = 0;
-  this->numStorageTextures = 0;
-  this->numUniformBuffers = 0;
+Shader Shader::fromSpirv(StringView code, ShaderStage stage) {
+  Shader shader;
+  shader.data->stage = stage;
+  std::string error;
+  auto info = reflectSpirv(code, stage, error);
+  if (info)
+    createModule(*shader.data, Array<char>(code.begin(), code.end()),
+                 std::move(*info));
+  else
+    Log::error("Shader::fromSpirv failed: {}", error);
+  return shader;
+}
 
+void Shader::loadAsync(String debugName, ShaderStage stage,
+                       std::function<Array<char>()> readCode) {
+  data = makePtr<Data>(GlobalAllocator::get());
+  data->stage = stage;
+  const Ref<Data> target(data);
+
+  auto job = makePtr<AsyncShader>(GlobalAllocator::get());
+  job->debugName = std::move(debugName);
   const TaskGroup group = LoadContext::current();
   group.add();
-
-  const String path = vertex_shader.data();
-  state->future = globalThreadPool().submit(
-      [state, path, stage] {
-        auto str = AssetReader::readAsString(path);
-        if (ShaderBundle::isBundle(str)) {
-          auto selected = ShaderBundle::select(str, stage, ShaderFormat::SPIRV);
-          if (!selected) {
-            selected = ShaderBundle::select(str, stage, ShaderFormat::SPIRV_1_3);
-          }
-          if (!selected) {
-            SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                         "Shader bundle does not contain SPIR-V for this stage");
-            state->valid = false;
-            return;
-          }
-          state->spirv = std::move(selected->code);
-          state->shaderFormat = selected->format;
-          state->numUniformBuffers = selected->numUniformBuffers;
-          state->numSamplers = selected->numSamplers;
-          state->numStorageBuffers = selected->numStorageBuffers;
-          state->numStorageTextures = selected->numStorageTextures;
-          state->gpuStage = selected->stage;
-          for (const auto &resource : selected->resources) {
-            Shader::ResourceBinding binding{resource.name, resource.slot};
-            if (resource.kind == ShaderBundle::ResourceKind::UniformBuffer) {
-              state->uniformBuffers.push_back(std::move(binding));
-            } else if (resource.kind == ShaderBundle::ResourceKind::Texture) {
-              state->textures.push_back(std::move(binding));
-            }
-          }
-        } else {
-          state->spirv.resize(str.size());
-          if (!str.empty()) {
-            std::memcpy(state->spirv.data(), str.data(), str.size());
-          }
-
-          state->shaderFormat = ShaderFormat::SPIRV;
-          state->numUniformBuffers = 1;
-          state->numSamplers = (stage == ShaderStage::Fragment) ? 1u : 0u;
-          state->gpuStage = stage;
-        }
+  job->future =
+      globalThreadPool().submit([job, stage, readCode = std::move(readCode)] {
+        job->code = readCode();
+        if (job->code.empty())
+          return;
+        std::string error;
+        job->info = reflectSpirv(StringView(job->code.data(), job->code.size()),
+                                 stage, error);
+        if (!job->info)
+          Log::error("{} failed: {}", job->debugName, error);
       });
   scheduleFuturePoll(
-      state, group, scheduleOnPreDraw,
-      [this, state, bindings] {
-        if (!state->valid) {
-          this->async.reset();
-          return;
-        }
-        auto *allocator = GlobalAllocator::get();
-        auto device = Graphics::getDevice();
-
-        gpu::Shader::CreateInfo info{};
-        info.allocator = allocator;
-        info.size = state->spirv.size();
-        info.data = state->spirv.data();
-        info.entrypoint = "main";
-        info.format = state->shaderFormat;
-        info.stage = state->gpuStage;
-        info.numSamplers = state->numSamplers;
-        info.numStorageBuffers = state->numStorageBuffers;
-        info.numStorageTextures = state->numStorageTextures;
-        info.numUniformBuffers = state->numUniformBuffers;
-
-        *shader = device->createShader(info);
-        this->format = state->shaderFormat;
-        this->code = state->spirv;
-        this->numSamplers = state->numSamplers;
-        this->numStorageBuffers = state->numStorageBuffers;
-        this->numStorageTextures = state->numStorageTextures;
-        this->numUniformBuffers = state->numUniformBuffers;
-        bindings->uniformBuffers = state->uniformBuffers;
-        bindings->textures = state->textures;
-        this->async.reset();
-      },
-      [this] { this->async.reset(); });
+      job, group,
+      [](std::function<void()> f) { Graphics::addPreDrawFunc(std::move(f)); },
+      [target, job] {
+        if (auto data = target.lock(); data && job->info)
+          createModule(*data, std::move(job->code), std::move(*job->info));
+      });
 }
 
-void Shader::compileAndLoad(StringView name, ShaderStage stage) {
-  compileAndLoad(name, stage, ShaderFormat::SPIRV);
-}
-void Shader::compileAndLoad(StringView name, ShaderStage stage,
-                            ShaderFormat format) {
-
-  this->shader.reset();
-  shader = makePtr<Ptr<gpu::Shader>>();
-  resourceBindings = makePtr<ResourceBindings>();
-  const Ptr<ResourceBindings> bindings = resourceBindings;
-  this->async = makePtr<AsyncState>();
-  const Ptr<AsyncState> state = this->async;
-  state->debugName = "Shader::compileAndLoad(" + String(name) + ")";
-  this->stage = stage;
-  this->code.clear();
-  this->numSamplers = 0;
-  this->numStorageBuffers = 0;
-  this->numStorageTextures = 0;
-  this->numUniformBuffers = 0;
-
-  const TaskGroup group = LoadContext::current();
-  group.add();
-
-  const String str(name);
-  state->future = globalThreadPool().submit([state, str, stage, format] {
-    String source = AssetReader::readAsString(str);
-    String modulePath = AssetReader::getLoadPath(str);
-    const size_t dot = str.find_last_of('.');
-    const StringView moduleName =
-        dot == String::npos ? StringView(str) : StringView(str).substr(0, dot);
-    CompiledShader compiled;
-    std::string error;
-    if (!compileShaderSource(moduleName, modulePath, source, stage, format,
-                             compiled, error)) {
-      SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "%s", error.c_str());
-      state->valid = false;
-      return;
-    }
-    state->spirv = std::move(compiled.code);
-
-    state->shaderFormat = format;
-    state->numUniformBuffers = compiled.numUniformBuffers;
-    state->numSamplers = compiled.numCombinedSamplers;
-    state->numStorageBuffers = compiled.numStorageBuffers;
-    state->numStorageTextures = compiled.numStorageTextures;
-    state->uniformBuffers = copyResourceBindings(compiled.uniformBuffers);
-    state->textures = copyResourceBindings(compiled.textures);
-    state->gpuStage = stage;
+void Shader::load(StringView path, ShaderStage stage) {
+  loadAsync("Shader::load(" + String(path) + ")", stage, [path = String(path)] {
+    const auto code = AssetReader::readAsString(path);
+    return Array<char>(code.begin(), code.end());
   });
-  scheduleFuturePoll(
-      state, group, scheduleOnPreDraw,
-      [this, state, bindings] {
-        if (!state->valid) {
-          this->async.reset();
-          return;
-        }
-        auto *allocator = GlobalAllocator::get();
-        auto device = Graphics::getDevice();
-
-        gpu::Shader::CreateInfo info{};
-        info.allocator = allocator;
-        info.size = state->spirv.size();
-        info.data = state->spirv.data();
-        info.entrypoint = "main";
-        info.format = state->shaderFormat;
-        info.stage = state->gpuStage;
-        info.numSamplers = state->numSamplers;
-        info.numStorageBuffers = state->numStorageBuffers;
-        info.numStorageTextures = state->numStorageTextures;
-        info.numUniformBuffers = state->numUniformBuffers;
-
-        *shader = device->createShader(info);
-        this->format = state->shaderFormat;
-        this->code = state->spirv;
-        this->numSamplers = state->numSamplers;
-        this->numStorageBuffers = state->numStorageBuffers;
-        this->numStorageTextures = state->numStorageTextures;
-        this->numUniformBuffers = state->numUniformBuffers;
-        bindings->uniformBuffers = state->uniformBuffers;
-        bindings->textures = state->textures;
-        this->async.reset();
-      },
-      [this] { this->async.reset(); });
 }
-Ptr<gpu::Shader> Shader::getRaw() { return *shader; }
-ShaderFormat Shader::getFormat() const { return format; }
-ShaderStage Shader::getStage() const { return stage; }
-uint32_t Shader::getNumSamplers() const { return numSamplers; }
-uint32_t Shader::getNumStorageBuffers() const { return numStorageBuffers; }
-uint32_t Shader::getNumStorageTextures() const { return numStorageTextures; }
-uint32_t Shader::getNumUniformBuffers() const { return numUniformBuffers; }
+
+void Shader::compileAndLoad(StringView path, ShaderStage stage) {
+  compileAndLoad(path, stage, ShaderFormat::SPIRV);
+}
+
+void Shader::compileAndLoad(StringView path, ShaderStage stage,
+                            ShaderFormat format) {
+  loadAsync("Shader::compileAndLoad(" + String(path) + ")", stage,
+            [path = String(path), stage, format] {
+              const auto source = AssetReader::readAsString(path);
+              const auto modulePath = AssetReader::getLoadPath(path);
+              const auto dot = path.find_last_of('.');
+              const auto moduleName = StringView(path).substr(0, dot);
+              CompiledShader compiled;
+              std::string error;
+              if (!compileShaderSource(moduleName, modulePath, source, stage,
+                                       format, compiled, error)) {
+                Log::error("Shader::compileAndLoad({}) failed: {}", path,
+                           error);
+                return Array<char>();
+              }
+              return std::move(compiled.code);
+            });
+}
+
+bool Shader::isReady() const { return data && data->shader; }
+Ptr<gpu::Shader> Shader::getRaw() { return data->shader; }
+ShaderFormat Shader::getFormat() const { return data->info.format; }
+ShaderStage Shader::getStage() const { return data->stage; }
+uint32_t Shader::getNumSamplers() const { return data->info.numSamplers; }
+uint32_t Shader::getNumStorageBuffers() const {
+  return data->info.numStorageBuffers;
+}
+uint32_t Shader::getNumStorageTextures() const {
+  return data->info.numStorageTextures;
+}
+uint32_t Shader::getNumUniformBuffers() const {
+  return data->info.numUniformBuffers;
+}
+
 const Array<Shader::ResourceBinding> &Shader::getUniformBufferBindings() const {
-  return resourceBindings->uniformBuffers;
+  return data->info.uniformBuffers;
 }
+
 const Array<Shader::ResourceBinding> &Shader::getTextureBindings() const {
-  return resourceBindings->textures;
+  return data->info.textures;
 }
+
 bool Shader::findUniformBufferSlot(StringView name, uint32_t &slot) const {
-  if (!resourceBindings) {
-    return false;
-  }
-  for (const auto &binding : resourceBindings->uniformBuffers) {
-    if (binding.name == name) {
-      slot = binding.slot;
-      return true;
-    }
-  }
-  return false;
+  return findSlot(getUniformBufferBindings(), name, slot);
 }
+
 bool Shader::findTextureSlot(StringView name, uint32_t &slot) const {
-  if (!resourceBindings) {
-    return false;
-  }
-  for (const auto &binding : resourceBindings->textures) {
-    if (binding.name == name) {
-      slot = binding.slot;
-      return true;
-    }
-  }
-  return false;
+  return findSlot(getTextureBindings(), name, slot);
 }
+
 Buffer Shader::getCode() const {
-  if (code.empty()) {
+  if (data->code.empty())
     return Buffer(BufferType::Binary, Ptr<void>(), 0);
-  }
-  auto ret = makeBuffer(code.size(), BufferType::Binary);
-  std::memcpy(ret.data(), code.data(), code.size());
-  return ret;
+  auto buffer = makeBuffer(data->code.size(), BufferType::Binary);
+  std::memcpy(buffer.data(), data->code.data(), data->code.size());
+  return buffer;
 }
 
 } // namespace sinen

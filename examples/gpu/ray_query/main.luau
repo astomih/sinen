@@ -6,7 +6,7 @@ local threadGroupSize = 8
 
 local font: sn.Font = sn.Font.new(22)
 
-local shader: sn.Shader = sn.Shader.new("ray_query.comp.snb", sn.ShaderStage.Compute)
+local shader: sn.Shader = sn.Shader.new("ray_query.comp.spv", sn.ShaderStage.Compute)
 local pipeline: sn.ComputePipeline = sn.ComputePipeline.new()
 local outputTexture: sn.Texture = sn.Texture.new(width, height)
 local outputBuffer: sn.ComputeBuffer = sn.ComputeBuffer.new(width * height * 4)

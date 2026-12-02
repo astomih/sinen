@@ -60,6 +60,22 @@ for _, name in ipairs({ "box2d", "box3d" }) do
 	target_end()
 end
 
+-- KTX reader and the Basis Universal transcoder used by the texture loader.
+dependency("ktx_read", true)
+set_languages("c11", "cxx17")
+local ktx = "libs/ktx-software/"
+local basis = ktx .. "external/basis_universal/"
+add_includedirs(
+	ktx .. "lib/include", ktx .. "external", ktx .. "external/dfdutils",
+	ktx .. "utils", ktx .. "other_include", basis, basis .. "zstd"
+)
+add_defines("LIBKTX", "KTX_FEATURE_KTX1", "KTX_FEATURE_KTX2", "KHRONOS_STATIC", "BASISU_NO_ITERATOR_DEBUG_LEVEL")
+add_files(
+	ktx .. "lib/src/*.c", ktx .. "lib/src/*.cpp", ktx .. "external/dfdutils/*.c",
+	basis .. "transcoder/basisu_transcoder.cpp", basis .. "zstd/zstddeclib.c"
+)
+target_end()
+
 dependency("msdfgen-core", true)
 add_files("libs/msdfgen/core/*.cpp")
 add_includedirs("libs/msdfgen")
@@ -71,15 +87,8 @@ add_files("libs/meshoptimizer/src/*.cpp")
 target_end()
 
 dependency("cppdap", true)
-add_includedirs("libs/cppdap/include", "libs/cppdap/third_party/json/include")
+add_includedirs("libs/cppdap/include", "libs/cppdap/third_party/json/single_include")
 add_files("libs/cppdap/src/*.cpp")
-remove_files(
-	"libs/cppdap/src/*_test.cpp",
-	"libs/cppdap/src/*_fuzzer.cpp",
-	"libs/cppdap/src/jsoncpp_json_serializer.cpp",
-	"libs/cppdap/src/rapid_json_serializer.cpp",
-	"libs/cppdap/src/test.cpp"
-)
 add_defines("CPPDAP_JSON_NLOHMANN=1")
 target_end()
 
@@ -95,7 +104,7 @@ add_includedirs(
 	"libs/luau-debugger/debugger/src",
 	"libs/cppdap/include",
 	"libs/cppdap/src",
-	"libs/cppdap/third_party/json/include"
+	"libs/cppdap/third_party/json/single_include"
 )
 add_files("libs/luau-debugger/debugger/src/**.cpp")
 add_deps("cppdap")
@@ -142,7 +151,7 @@ on_build(function(target)
 	local mode = config.mode() == "debug" and "Debug" or "Release"
 	local toolchain = target:toolchain(windows and "msvc" or "ndk")
 	local envs = toolchain and table.copy(toolchain:runenvs()) or {}
-	local cmake = assert(find_tool("cmake"), "CMake is required by the upstream submodules").program
+	local cmake = assert(find_tool("cmake"), "CMake is required to build SDL and Slang").program
 	local jobs = tostring(option.get("jobs") or os.default_njob())
 	local common = {
 		"-G",
@@ -206,22 +215,12 @@ on_build(function(target)
 	}, android and "SDL3-shared" or "SDL3-static")
 	stage(sdl, windows and "SDL3-static.lib" or android and "libSDL3.so" or "libSDL3.a", "SDL3")
 
-	local ktx = build("ktx", "libs/ktx-software", {
-		KTX_FEATURE_JS = "OFF",
-		KTX_FEATURE_TESTS = "OFF",
-		KTX_FEATURE_LOADTEST_APPS = "OFF",
-		LIBKTX_FEATURE_KTX1 = "ON",
-		LIBKTX_FEATURE_KTX2 = "ON",
-		LIBKTX_FEATURE_VK_UPLOAD = "ON",
-		LIBKTX_FEATURE_GL_UPLOAD = "ON",
-		LIBKTX_VERSION_FULL = "OFF",
-		CMAKE_DISABLE_FIND_PACKAGE_Perl = "ON",
-	}, "ktx_read")
-	stage(ktx, windows and "lib/ktx_read*.lib" or android and "lib/libktx_read.so" or "lib/libktx_read.a", "ktx_read")
-
 	if target:values("sinen.slang") then
 		local options = {
 			SLANG_LIB_TYPE = "SHARED",
+			SLANG_ENABLE_SLANG_GLSLANG = "OFF",
+			SLANG_SLANG_LLVM_FLAVOR = "DISABLE",
+			LZ4_BUILD_CLI = "OFF",
 			SLANG_RHI_ENABLE = "OFF",
 			SLANG_ENABLE_SLANG_RHI = "OFF",
 			SLANG_ENABLE_SLANG_PROXY = "OFF",
@@ -232,9 +231,8 @@ on_build(function(target)
 		}
 		local disabled = { "GFX", "SLANGD", "SLANGC", "SLANGI", "TESTS", "EXAMPLES", "REPLAYER", "DXIL" }
 		if android then
-			table.join2(disabled, { "CUDA", "OPTIX", "NVAPI", "SLANGRT", "SLANG_GLSLANG", "XLIB", "AFTERMATH" })
+			table.join2(disabled, { "CUDA", "OPTIX", "NVAPI", "SLANGRT", "XLIB", "AFTERMATH" })
 			options.SLANG_ENABLE_PREBUILT_BINARIES = "OFF"
-			options.SLANG_SLANG_LLVM_FLAVOR = "DISABLE"
 		end
 		for _, feature in ipairs(disabled) do
 			options["SLANG_ENABLE_" .. feature] = "OFF"
@@ -278,9 +276,9 @@ on_build(function(target)
 		{ "JSON for Modern C++", "https://github.com/nlohmann/json", "libs/vrm/nlohmann/LICENSE.MIT", 0, "" },
 		{ "Box2D", "https://github.com/erincatto/box2d", "libs/box2d/LICENSE", 0, "" },
 		{ "Box3D", "https://github.com/erincatto/box3d", "libs/box3d/LICENSE", 0, "" },
-		{ "cppdap", "https://github.com/google/cppdap", "libs/cppdap/LICENSE", 0, "" },
+		{ "cppdap", "https://github.com/sssooonnnggg/cppdap", "libs/cppdap/LICENSE", 0, "" },
 		{ "KTX-Software", "https://github.com/KhronosGroup/KTX-Software", "libs/ktx-software/LICENSE.md", 0, "" },
-		{ "KTX-Software NOTICE", "https://github.com/KhronosGroup/KTX-Software", "libs/ktx-software/NOTICE.md", 0, "" },
+		{ "KTX-Software (Apache 2.0)", "https://github.com/KhronosGroup/KTX-Software", "libs/ktx-software/LICENSES/Apache-2.0.txt", 0, "" },
 		{ "Luau", "https://github.com/luau-lang/luau", "libs/luau/LICENSE.txt", 0, "" },
 		{
 			"Luau Debugger",
@@ -305,20 +303,8 @@ on_build(function(target)
 		{ "Slang", "https://github.com/shader-slang/slang", "plugins/shader_compiler/libs/slang/LICENSE", 0, "" },
 		{ "SPIRV-Reflect", "https://github.com/KhronosGroup/SPIRV-Reflect", "libs/spirv-reflect/LICENSE", 0, "" },
 		{ "stb", "https://github.com/nothings/stb", "libs/stb/LICENSE", 0, "" },
-		{
-			"TinyEXR",
-			"https://github.com/syoyo/tinyexr",
-			"libs/tinyexr/tinyexr.h",
-			68,
-			"License notices extracted from the beginning of tinyexr.h.",
-		},
-		{
-			"TLSF",
-			"https://github.com/mattconte/tlsf",
-			"libs/tlsf/tlsf.h",
-			40,
-			"License notice extracted from the beginning of tlsf.h.",
-		},
+		{ "TinyEXR", "https://github.com/syoyo/tinyexr", "libs/tinyexr/LICENSE", 0, "" },
+		{ "TLSF", "https://github.com/mattconte/tlsf", "libs/tlsf/LICENSE", 0, "" },
 		{ "Tracy", "https://github.com/wolfpld/tracy", "libs/tracy/LICENSE", 0, "" },
 		{ "volk", "https://github.com/zeux/volk", "libs/volk/LICENSE.md", 0, "" },
 		{
@@ -328,16 +314,35 @@ on_build(function(target)
 			0,
 			"",
 		},
+		{ "HIDAPI", "https://github.com/libsdl-org/SDL", "libs/SDL/src/hidapi/LICENSE-bsd.txt", 0, "" },
+		{ "yuv2rgb", "https://github.com/libsdl-org/SDL", "libs/SDL/src/video/yuv2rgb/LICENSE", 0, "" },
+		{ "Lua (Luau)", "https://github.com/luau-lang/luau", "libs/luau/lua_LICENSE.txt", 0, "" },
+		{ "JSON for Modern C++ (cppdap)", "https://github.com/nlohmann/json", "libs/cppdap/third_party/json/LICENSE.MIT", 0, "" },
+		{ "Basis Universal", "https://github.com/BinomialLLC/basis_universal", "libs/ktx-software/external/basis_universal/LICENSE", 0, "" },
+		{ "Basis Universal NOTICE", "https://github.com/BinomialLLC/basis_universal", "libs/ktx-software/external/basis_universal/NOTICE", 0, "" },
+		{ "Zstandard", "https://github.com/facebook/zstd", "libs/ktx-software/external/basis_universal/zstd/LICENSE", 0, "" },
+		{ "miniz (TinyEXR)", "https://github.com/richgel999/miniz", "libs/tinyexr/deps/miniz/LICENSE", 0, "" },
+		{ "libbacktrace (Tracy)", "https://github.com/ianlancetaylor/libbacktrace", "libs/tracy/public/libbacktrace/LICENSE", 0, "" },
+		{ "Slang (Apache 2.0)", "https://github.com/shader-slang/slang", "plugins/shader_compiler/libs/slang/LICENSES/Apache-2.0.txt", 0, "" },
+		{ "cmark-gfm", "https://github.com/swiftlang/swift-cmark", "plugins/shader_compiler/libs/slang/external/cmark/COPYING", 0, "" },
+		{ "fast_float", "https://github.com/fastfloat/fast_float", "plugins/shader_compiler/libs/slang/external/fast_float/LICENSE-MIT", 0, "" },
+		{ "Lua (Slang)", "https://github.com/lua/lua", "plugins/shader_compiler/libs/slang/external/lua/LICENSE", 0, "" },
+		{ "LZ4", "https://github.com/lz4/lz4", "plugins/shader_compiler/libs/slang/external/lz4/lib/LICENSE", 0, "" },
+		{ "miniz (Slang)", "https://github.com/richgel999/miniz", "plugins/shader_compiler/libs/slang/external/miniz/LICENSE", 0, "" },
+		{ "SPIRV-Headers", "https://github.com/KhronosGroup/SPIRV-Headers", "plugins/shader_compiler/libs/slang/external/spirv-headers/LICENSE", 0, "" },
+		{ "unordered_dense", "https://github.com/martinus/unordered_dense", "plugins/shader_compiler/libs/slang/external/unordered_dense/LICENSE", 0, "" },
 	}
 
 	local output = path.join(target:targetdir(), "licenses_data.hpp")
 	local root = os.projectdir()
 	local lines = {}
+	local max_chunks = 1
 	for _, entry in ipairs(entries) do
 		local name, url, file, max_lines, note = table.unpack(entry)
 		local input = path.join(root, file)
 		local license = ""
-		if file ~= "" and os.isfile(input) then
+		if file ~= "" then
+			assert(os.isfile(input), "Missing license file: %s", file)
 			license = io.readfile(input, { encoding = "binary" })
 			if max_lines > 0 then
 				local excerpt = {}
@@ -354,9 +359,10 @@ on_build(function(target)
 			return string.format("%02x", char:byte())
 		end)
 		local chunks = {}
-		for index = 0, 3 do
-			table.insert(chunks, string.format("%q", hex:sub(index * 8000 + 1, (index + 1) * 8000)))
+		for offset = 1, #hex, 8000 do
+			table.insert(chunks, string.format("%q", hex:sub(offset, offset + 7999)))
 		end
+		max_chunks = math.max(max_chunks, #chunks)
 		table.insert(
 			lines,
 			string.format("    {%q, %q, %q, %q, {%s}},", name, url, file, note, table.concat(chunks, ", "))
@@ -373,7 +379,7 @@ struct EmbeddedLicense {
   std::string_view url;
   std::string_view source;
   std::string_view note;
-  std::array<std::string_view, 4> textHexChunks;
+  std::array<std::string_view, ]] .. max_chunks .. [[> textHexChunks;
 };
 
 inline constexpr EmbeddedLicense entries[] = {
@@ -478,7 +484,6 @@ add_files(
 	"libs/openh264/codec/encoder/plus/src/*.cpp",
 	"libs/openh264/codec/processing/src/**.cpp"
 )
-remove_files("libs/openh264/codec/encoder/plus/src/DllEntry.cpp")
 add_includedirs(
 	"libs/openh264/codec/api",
 	"libs/openh264/codec/api/wels",
@@ -513,7 +518,7 @@ for _, name in ipairs(modules) do
 end
 
 local function link_vendor()
-	local links = { "SDL3", "ktx_read" }
+	local links = { "SDL3" }
 	if slang then
 		table.insert(links, "slang-compiler")
 		if android then
@@ -524,7 +529,7 @@ local function link_vendor()
 		local filename = windows and (lib .. ".lib") or ("lib" .. lib .. (android and ".so" or ".a"))
 		add_links(path.join(vendor, "link", filename))
 	end
-	add_deps("box2d", "box3d", "msdfgen-core", "meshoptimizer", "sinen_vendor_luau")
+	add_deps("ktx_read", "box2d", "box3d", "msdfgen-core", "meshoptimizer", "sinen_vendor_luau")
 	if has_config("sinen_profiler") then
 		add_deps("TracyClient")
 	end
@@ -826,7 +831,7 @@ if android then
 	target("sinen_android_package")
 	set_kind("phony")
 	add_deps("sinen")
-	add_deps("box2d", "box3d", "msdfgen-core", "cppdap")
+	add_deps("ktx_read", "box2d", "box3d", "msdfgen-core", "cppdap")
 	if slang then
 		add_deps("sinen_plugin_shader_compiler")
 	end
@@ -841,6 +846,7 @@ if android then
 		os.mkdir(destination)
 		for _, name in ipairs({
 			"sinen",
+			"ktx_read",
 			"box2d",
 			"box3d",
 			"msdfgen-core",
@@ -853,9 +859,7 @@ if android then
 				os.cp(dep:targetfile(), destination)
 			end
 		end
-		for _, name in ipairs({ "SDL3", "ktx_read" }) do
-			os.cp(path.join(upstream, "lib" .. name .. ".so"), destination)
-		end
+		os.cp(path.join(upstream, "libSDL3.so"), destination)
 		if target:dep("sinen_plugin_shader_compiler") then
 			for _, name in ipairs({ "slang-compiler", "miniz" }) do
 				os.cp(path.join(upstream, "lib" .. name .. ".so"), destination)

@@ -26,7 +26,6 @@ end
 Sinen の描画には Vulkan 1.2 に対応したデバイスとドライバーが必要です。以下の Windows Debug ビルドには、Visual Studio 2026 の C++ ツールチェーン、xmake、CMake、Ninja、Vulkan SDK が必要です。
 
 ```bat
-git submodule update --init --recursive
 build\generate_msvc2026-debug.bat
 build\build_msvc2026-debug.bat
 ```

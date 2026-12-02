@@ -2,9 +2,9 @@
 
 #include "licenses_data.hpp"
 
-#include <array>
 #include <filesystem>
 #include <fstream>
+#include <span>
 #include <string>
 
 namespace sinen {
@@ -22,7 +22,7 @@ int hexDigit(char value) {
   return -1;
 }
 
-std::string decodeHex(const std::array<std::string_view, 4> &hexChunks) {
+std::string decodeHex(std::span<const std::string_view> hexChunks) {
   std::string result;
   size_t encodedSize = 0;
   for (const StringView chunk : hexChunks) {

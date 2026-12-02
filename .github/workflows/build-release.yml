@@ -21,8 +21,6 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-        with:
-          submodules: recursive
 
       - name: Setup MSVC
         uses: ilammy/msvc-dev-cmd@v1
@@ -53,16 +51,6 @@ jobs:
           "Vulkan_INCLUDE_DIR=$($sdkRoot.FullName)\Include" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           "Vulkan_LIBRARY=$sdkLib\vulkan-1.lib" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           $sdkBin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-
-      - name: Restore Dependency Cache
-        uses: actions/cache@v4
-        with:
-          path: |
-            build/windows-release/vendor/upstream/slang/_deps
-            build/windows-release/vendor/upstream/slang/slang-*-windows-*
-          key: ${{ runner.os }}-windows-release-deps-v3-${{ hashFiles('xmake.lua', 'xmake/**', '.gitmodules', 'plugins/shader_compiler/libs/slang/CMakeLists.txt') }}
-          restore-keys: |
-            ${{ runner.os }}-windows-release-deps-v3-
 
       - name: Configure
         shell: pwsh
@@ -127,8 +115,6 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-        with:
-          submodules: recursive
 
       - name: Setup Java
         uses: actions/setup-java@v4

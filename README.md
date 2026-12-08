@@ -40,6 +40,8 @@ Android をビルドする場合は、`ANDROID_NDK_ROOT` に Android NDK のパ�
 
 [RIDGELINE](game/racing/README.md) はアナログゲームパッド操作に対応した PBR サーキットレースです。
 
+[TIDEBREAK](game/tidebreak/README.md) は、敵との距離に応じて戦闘機とロボットに変形する空中戦アクションです。
+
 ## ドキュメント
 
 [![ドキュメントのビルド](https://github.com/astomih/sinen/actions/workflows/documents.yml/badge.svg)](https://github.com/astomih/sinen/actions/workflows/documents.yml)

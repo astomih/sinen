@@ -3,6 +3,7 @@ local sn = require("@sinen")
 local games = {
 	{ title = "FOUNDRY", genre = "PBR FPS  /  Drone survival", path = "/fps/main.luau" },
 	{ title = "RIDGELINE", genre = "PBR RACING  /  Three-lap circuit race", path = "/racing/main.luau" },
+	{ title = "TIDEBREAK", genre = "FLIGHT ACTION  /  Transforming interceptor", path = "/tidebreak/main.luau" },
 }
 
 local v2, rect, color = sn.Vec2.new, sn.Rect.new, sn.Color.new
@@ -59,7 +60,9 @@ end
 function draw()
 	local size = sn.Window.size()
 	local w = math.max(1, math.min(480, size.x - 36))
-	local x, y = (size.x - w) * 0.5, math.max(8, (size.y - 296) * 0.5)
+	local rowHeight = math.clamp((size.y - 126) / #games, 74, 88)
+	local height = 120 + #games * rowHeight
+	local x, y = (size.x - w) * 0.5, math.max(4, (size.y - height) * 0.5)
 	local center = size.x * 0.5
 	local function text(value: string, style: sn.TextStyle, py: number)
 		sn.Graphics.drawText(value, style, sn.TextTransform.new(v2(center, py), 0, sn.Pivot.TopCenter))
@@ -70,7 +73,7 @@ function draw()
 	sn.Gui.setFont(font)
 	sn.Gui.setFontSize(24)
 	for i, game in games do
-		local row = y + 74 + (i - 1) * 88
+		local row = y + 74 + (i - 1) * rowHeight
 		local buttonColor = if selected == i then color(0.13, 0.29, 0.31, 1) else color(0.073, 0.13, 0.15, 1)
 		sn.Gui.setThemeColor(buttonColor, color(0.16, 0.34, 0.36, 1), color(0.18, 0.42, 0.43, 1), white, accent)
 		if not loading and sn.Gui.button(game.title, rect(x, row, w, 52)) then
@@ -81,5 +84,5 @@ function draw()
 	end
 	local hint = if pad.isConnected() then "D-Pad / Stick  Select     A / Click  Play     B  Quit"
 		else "Up / Down  Select     Enter / Click  Play     Esc  Quit"
-	text(hint, instructions, y + 266)
+	text(hint, instructions, y + 90 + #games * rowHeight)
 end

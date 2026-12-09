@@ -563,6 +563,9 @@ target("sinen")
 set_kind(android and "shared" or "binary")
 common()
 add_files("src/main.cpp", "src/debug_overlay.cpp")
+if not android then
+	add_tests("headless", {runargs = {"--headless"}, rundir = path.join(root, "tests/headless"), timeout = 10000})
+end
 if windows then
 	add_files("docs/docs/icon/icon.rc")
 	add_ldflags("/SUBSYSTEM:WINDOWS", { force = true })

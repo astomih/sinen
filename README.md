@@ -34,6 +34,8 @@ Android をビルドする場合は、`ANDROID_NDK_ROOT` に Android NDK のパ�
 
 ## ゲーム
 
+ゲームロジックの自動テストには、ウィンドウを開かずに Luau を実行する [ヘッドレスモード](docs/docs/tutorial.md#ヘッドレスモード) を使えます。
+
 リポジトリを VS Code で開き、**実行とデバッグ**から **Games** を選択して **F5** を押します。Debug 実行ファイルがまだない場合は、先に `generate_msvc2026` と `build_msvc2026` のタスクを実行してください。マウス、矢印キー、またはゲームパッドでゲームを選べます。ゲームのメニューでは **Q** でセレクターに戻ります（RIDGELINE では **B** も使えます）。
 
 [FOUNDRY](game/fps/README.md) は工業施設のドローン格納庫を舞台にした、シングルプレイの PBR FPS です。

@@ -638,6 +638,7 @@ export type Event = {
 }
 
 export type Script = {
+	isHeadless: () -> boolean,
 	load: (path: string) -> nil,
 	clearRequireCache: () -> nil,
 	loadPlugin: (name: string) -> (boolean, string?),

@@ -155,6 +155,7 @@ void writeLicenseReport() {
   Log::warn("Failed to write licenses.html");
 }
 
+bool headless = false;
 bool isScriptDebug = false;
 DebugOverlay debugOverlay;
 } // namespace
@@ -173,9 +174,11 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
     if (arg.size() >= std::strlen(AssetReader::archiveExtension()) &&
         arg.substr(arg.size() - std::strlen(AssetReader::archiveExtension())) ==
             AssetReader::archiveExtension()) {
-      AssetReader::mountArchive(arg);
-      break;
+      if (!AssetReader::isArchiveMounted())
+        AssetReader::mountArchive(arg);
     }
+    if (arg == "--headless")
+      headless = true;
     if (arg == "--debug-mode") {
       isScriptDebug = true;
     }
@@ -183,29 +186,31 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
 
   SDL_SetHint(SDL_HINT_APP_NAME, "Sinen");
   SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");
-  SDL_InitFlags initFlags = SDL_INIT_AUDIO | SDL_INIT_EVENTS;
+  SDL_InitFlags initFlags = SDL_INIT_EVENTS | (headless ? 0 : SDL_INIT_AUDIO);
   if (!SDL_Init(initFlags)) {
     Log::critical("Failed to initialize SDL");
     return SDL_APP_FAILURE;
   }
   writeLicenseReport();
-  GPUBackendAPI api = Graphics::chooseBackendApiByPlatformFeatures();
-  if (!Window::initialize(getWindowTitleWithBackend(api))) {
-    Log::critical("Failed to initialize window");
-    return SDL_APP_FAILURE;
-  }
-  if (!Graphics::initialize(api, EngineMemory::graphics())) {
-    Log::critical("Failed to initialize graphics");
-    return SDL_APP_FAILURE;
-  }
-  if (!Audio::initialize()) {
-    Log::critical("Failed to initialize audio");
-    Audio::shutdown();
-    return SDL_APP_FAILURE;
-  }
-  if (!Input::initialize()) {
-    Log::critical("Failed to initialize input");
-    return SDL_APP_FAILURE;
+  if (!headless) {
+    GPUBackendAPI api = Graphics::chooseBackendApiByPlatformFeatures();
+    if (!Window::initialize(getWindowTitleWithBackend(api))) {
+      Log::critical("Failed to initialize window");
+      return SDL_APP_FAILURE;
+    }
+    if (!Graphics::initialize(api, EngineMemory::graphics())) {
+      Log::critical("Failed to initialize graphics");
+      return SDL_APP_FAILURE;
+    }
+    if (!Audio::initialize()) {
+      Log::critical("Failed to initialize audio");
+      Audio::shutdown();
+      return SDL_APP_FAILURE;
+    }
+    if (!Input::initialize()) {
+      Log::critical("Failed to initialize input");
+      return SDL_APP_FAILURE;
+    }
   }
   if (!Physics::initialize()) {
     Log::critical("Failed to initialize physics");
@@ -215,13 +220,16 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
     Log::critical("Failed to initialize random");
     return SDL_APP_FAILURE;
   }
-  if (!Script::initialize(isScriptDebug)) {
+  if (!Script::initialize(isScriptDebug, headless)) {
     Log::critical("Failed to initialize script");
     return SDL_APP_FAILURE;
   }
   EngineMemory::resetScene();
   Script::executeScene();
-  debugOverlay.initialize();
+  if (headless && Script::hasSceneError())
+    return SDL_APP_FAILURE;
+  if (!headless)
+    debugOverlay.initialize();
   return SDL_APP_CONTINUE;
 }
 SDL_AppResult SDL_AppIterate(void *appstate) {
@@ -237,23 +245,34 @@ SDL_AppResult SDL_AppIterate(void *appstate) {
   }
   {
     ZoneScopedN("Input::update");
-    Input::update();
+    if (!headless)
+      Input::update();
   }
   {
     ZoneScopedN("Time::update");
     Time::update();
   }
-  debugOverlay.update(Time::deltaTime(),
-                      Keyboard::isPressed(Scancode::F3));
+  if (!headless)
+    debugOverlay.update(Time::deltaTime(), Keyboard::isPressed(Scancode::F3));
   {
     ZoneScopedN("Script::updateScene");
     Script::callUpdate();
   }
-  Graphics::render();
+  if (headless && Script::hasSceneError()) {
+    EngineMemory::endFrame();
+    return SDL_APP_FAILURE;
+  }
+  if (!headless)
+    Graphics::render();
   if (Script::hasToReloadScene()) {
     ZoneScopedN("Script::runScene");
     EngineMemory::resetScene();
     Script::executeScene();
+  }
+  if (headless) {
+    EngineMemory::endFrame();
+    SDL_Delay(1);
+    return Script::hasSceneError() ? SDL_APP_FAILURE : SDL_APP_CONTINUE;
   }
   if (Keyboard::isPressed(Scancode::F11)) {
     static bool fullscreen = false;
@@ -273,20 +292,27 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event) {
   }
   auto wrappedEvent = createEvent(*event);
   wrappedEvent->processEvent();
-  Window::processEvent(*wrappedEvent);
-  Input::processEvent(*wrappedEvent);
+  if (!headless) {
+    Window::processEvent(*wrappedEvent);
+    Input::processEvent(*wrappedEvent);
+  }
   return SDL_APP_CONTINUE;
 }
 void SDL_AppQuit(void *appstate, SDL_AppResult result) {
   ZoneScopedN("SDL_AppQuit");
-  debugOverlay.shutdown();
+  if (!headless)
+    debugOverlay.shutdown();
   Script::shutdown();
   AssetReader::unmountArchive();
   Physics::shutdown();
-  Input::shutdown();
-  Audio::shutdown();
+  if (!headless)
+    Input::shutdown();
+  if (!headless)
+    Audio::shutdown();
   Random::shutdown();
-  Graphics::shutdown();
-  Window::shutdown();
+  if (!headless)
+    Graphics::shutdown();
+  if (!headless)
+    Window::shutdown();
   EngineMemory::shutdown();
 }

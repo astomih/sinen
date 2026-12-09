@@ -96,6 +96,10 @@ int luaLRef2(lua_State *L, int idx) {
 }
 void luaLUnref2(lua_State *L, int idx, int r) { lua_unref(L, r); }
 
+static bool gHeadless = false;
+static bool gSceneError = false;
+bool Script::hasSceneError() { return gSceneError; }
+
 static lua_State *gLua = nullptr;
 lua_State *getGlobalLua() { return gLua; }
 static int gSetupRef = LUA_NOREF;
@@ -271,11 +275,23 @@ static void registerAll(lua_State *L) {
   registerCamera(sn);
   registerCamera2D(sn);
   registerBuffer(sn);
-  registerExternalFile(sn);
+
   registerPivot(sn);
   registerRect(sn);
   registerTransform(sn);
 
+  registerRandom(sn);
+  registerPhysics(sn);
+  registerEvent(sn);
+  registerFilesystem(sn);
+  registerScript(sn);
+  registerLog(sn);
+  registerPeriodic(sn);
+  registerTime(sn);
+  if (gHeadless)
+    return;
+
+  registerExternalFile(sn);
   registerFont(sn);
   registerTextStyle(sn);
   registerTexture(sn);
@@ -291,14 +307,11 @@ static void registerAll(lua_State *L) {
   registerMeshBuilder(sn);
   registerTextureKey(sn);
 
-  registerRandom(sn);
   registerWindow(sn);
-  registerPhysics(sn);
   registerShaderStage(sn);
   registerShaderFormat(sn);
   registerBuiltinShader(sn);
   registerBuiltinPipeline(sn);
-  registerEvent(sn);
 
   registerGraphics(sn);
 #ifdef SINEN_MODULE_RENDERER
@@ -309,15 +322,12 @@ static void registerAll(lua_State *L) {
   registerMouse(sn);
   registerKeyboard(sn);
   registerGamepad(sn);
-  registerFilesystem(sn);
-  registerScript(sn);
-  registerLog(sn);
-  registerPeriodic(sn);
-  registerTime(sn);
   registerVideo(sn);
 }
 
-bool Script::initialize(bool isScriptDebug) {
+bool Script::initialize(bool isScriptDebug, bool headless) {
+  gHeadless = headless;
+  gSceneError = false;
   if (isScriptDebug) {
     debuggerConnected = false;
     auto logHandler = [](std::string_view msg) {
@@ -379,7 +389,8 @@ bool Script::initialize(bool isScriptDebug) {
   registerAll(gLua);
   installSinenRequireAlias(gLua);
 
-  Graphics::addPostDrawFunc(drawNowLoadingOverlay);
+  if (!headless)
+    Graphics::addPostDrawFunc(drawNowLoadingOverlay);
   return true;
 }
 void Script::shutdown() {
@@ -599,6 +610,7 @@ void Script::executeScene() {
   ScopedLoadContext loadCtx(gSetupTasks);
 
   auto logPCallError = [](lua_State *L) {
+    gSceneError = true;
     const char *msg = lua_tostring(L, -1);
     Log::error("[lua error] {}", msg ? msg : "(unknown error)");
     lua_pop(L, 1);
@@ -606,6 +618,11 @@ void Script::executeScene() {
 
   ScriptChunk chunk = loadSceneChunk(gFileName);
   if (chunk.bytes.empty()) {
+    if (gHeadless) {
+      Log::error("Missing or empty scene: {}", gFileName);
+      gSceneError = true;
+      return;
+    }
     chunk.bytes = nothingSceneLua;
     chunk.filename = String(gFileName) + prefix;
   }
@@ -643,6 +660,7 @@ void Script::executeScene() {
   const int loadStatus =
       luaLoadSource(gLua, chunk.bytes, fullPath.c_str(), fullPath);
   if (loadStatus != LUA_OK) {
+    gSceneError = true;
     lua_settop(gLua, 0);
     return;
   }
@@ -716,9 +734,12 @@ static bool prepareSceneFrame() {
     if (gLua && gReadyRef != LUA_NOREF) {
       lua_rawgeti(gLua, LUA_REGISTRYINDEX, gReadyRef);
       if (lua_pcall(gLua, 0, 0, 0) != LUA_OK) {
+        gSceneError = true;
         const char *msg = lua_tostring(gLua, -1);
         Log::error("[lua error] {}", msg ? msg : "(unknown error)");
         lua_pop(gLua, 1);
+        if (gHeadless)
+          return false;
       }
     }
   }
@@ -738,6 +759,7 @@ void Script::callUpdate() {
   }
   lua_rawgeti(gLua, LUA_REGISTRYINDEX, gUpdateRef);
   if (lua_pcall(gLua, 0, 0, 0) != LUA_OK) {
+    gSceneError = true;
     const char *msg = lua_tostring(gLua, -1);
     Log::error("[lua error] {}", msg ? msg : "(unknown error)");
     lua_pop(gLua, 1);
@@ -861,6 +883,7 @@ static int lScriptLoadPlugin(lua_State *L) {
 }
 void registerScript(luau::table &sn) {
   auto script = sn.get_or_create_table("Script");
+  script.function("isHeadless", [] { return gHeadless; });
   script.raw_function<lScriptLoad>("load");
   script.raw_function<lScriptClearRequireCache>("clearRequireCache");
   script.raw_function<lScriptLoadPlugin>("loadPlugin");

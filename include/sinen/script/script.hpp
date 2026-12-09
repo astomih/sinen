@@ -6,7 +6,8 @@ namespace sinen {
 
 class Script {
 public:
-  static bool initialize(bool isScriptDebug);
+  static bool initialize(bool isScriptDebug, bool headless = false);
+  static bool hasSceneError();
   static void shutdown();
 
   static void executeScene();

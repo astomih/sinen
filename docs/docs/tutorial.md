@@ -140,3 +140,18 @@ my_game/
 local Player = require("./player")
 ```
 API 一覧は [Luau API](luau_api.md) から参照できます。
+
+## ヘッドレスモード
+
+`--headless` を指定すると、ウィンドウ・GPU・音声デバイスを初期化せず、作業ディレクトリの `main.luau` を実行します。Windows の Debug ビルド後、リポジトリのルートから次の例で動作確認できます。
+
+```powershell
+Push-Location tests/headless
+& ../../build/msvc2026-debug/sinen.exe --headless | Out-Host
+$LASTEXITCODE
+Pop-Location
+```
+
+`setup()`、読み込み完了後の `ready()`、反復する `update()` が通常の順序で呼ばれます。`draw()` は呼ばれません。テストが完了したら `sn.Event.quit()` で終了します。正常終了コードは 0 です。シーンの読み込み失敗やコールバックからの未処理の Luau エラーでは、ログを出力して非ゼロで終了します。
+
+数学、物理、ファイル、時間、ログなどの API を利用できます。描画・ウィンドウ・音声・実機入力の API を使うコードは、モジュールのトップレベルも含めて `sn.Script.isHeadless()` で分岐してください。操作を模擬するには、移動量や射撃ボタンの状態をゲームロジックの引数として渡します。フレーム間隔は固定されないため、再現性が必要なテストではロジックに一定の経過時間を渡してください。

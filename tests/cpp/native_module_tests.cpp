@@ -379,7 +379,20 @@ TEST(NativeModuleTests, FpsCollisionPluginMatchesLuau) {
 }
 #endif
 
-TEST(NativeModuleTests, PluginLookupIsLimitedToCurrentDirectory) {
+#ifdef _WIN32
+TEST(NativeModuleTests, FindsPluginBesideExecutableFromAnotherDirectory) {
+  NativeState state;
+  ASSERT_NE(state.L, nullptr);
+  const ScopedCurrentDirectory directory(std::filesystem::temp_directory_path());
+  const std::filesystem::path modulePath = SINEN_TEST_NATIVE_MODULE_PATH;
+  ASSERT_FALSE(std::filesystem::exists(modulePath.filename()));
+  auto &modules = sinen::nativeModuleManager();
+  EXPECT_TRUE(modules.loadPlugin(state.L, modulePath.stem().string()))
+      << modules.lastError();
+}
+#endif
+
+TEST(NativeModuleTests, LoadsPluginByFileNameAndRejectsPaths) {
   lua_State *state = luaL_newstate();
   ASSERT_NE(state, nullptr);
 

@@ -62,13 +62,13 @@ local nativeModule = require("@sinen/plugin/my_native_module")
 print(nativeModule.hello())
 ```
 
-拡張子を省略すると、Windows では `.dll`、Android では `.so` など、プラットフォームの拡張子が自動で補われます。プラグイン名にはディレクトリ区切りや絶対パスを指定できません。Android では `loadPlugin("shader_compiler")` が APK 内の `libshader_compiler.so` をアプリのリンカー名前空間からロードします。それ以外の環境ではプロセスのカレントディレクトリ直下からロードされます。プラグインのモジュールテーブルは `SINEN_LUA_PLUGIN_REGISTRY_PREFIX` と同じプラグイン名を組み合わせたキーへ登録してください。ロード後は `require("@sinen/plugin/<プラグイン名>")` で取得できます。
+拡張子を省略すると、Windows では `.dll`、Android では `.so` など、プラットフォームの拡張子が自動で補われます。プラグイン名にはディレクトリ区切りや絶対パスを指定できません。Windows ではカレントディレクトリを先に検索し、DLL が見つからなければ `sinen.exe` と同じディレクトリを検索します。Android では `loadPlugin("shader_compiler")` が APK 内の `libshader_compiler.so` をアプリのリンカー名前空間からロードします。それ以外の環境ではプロセスのカレントディレクトリ直下からロードされます。プラグインのモジュールテーブルは `SINEN_LUA_PLUGIN_REGISTRY_PREFIX` と同じプラグイン名を組み合わせたキーへ登録してください。ロード後は `require("@sinen/plugin/<プラグイン名>")` で取得できます。
 
 C++ からは `sinen::Script::load_plugin(name)` を使用できます。失敗理由は `sinen::Script::getPluginError()` で取得できます。同じプラグインを再度指定した場合は既にロード済みとして成功します。従来の `loadNativeModule` は互換エイリアスとして残り、同じ検索規則が適用されます。
 
 ## nativefs
 
-`SINEN_PLUGIN_NATIVEFS=ON` で構成すると、サンドボックス外の絶対パスを読み取れる `nativefs` プラグインをビルドします。このオプションはデフォルトで `OFF` です。生成されたプラグインを Sinen と同じカレントディレクトリに置いてロードすると、`require("@sinen/plugin/nativefs")` から `read`、`readText`、`exists`、`enumerateDirectory`、`getCurrentDirectory`、`getAbsolutePath` を利用できます。
+`SINEN_PLUGIN_NATIVEFS=ON` で構成すると、サンドボックス外の絶対パスを読み取れる `nativefs` プラグインをビルドします。このオプションはデフォルトで `OFF` です。生成されたプラグインを上記の検索先に置いてロードすると、`require("@sinen/plugin/nativefs")` から `read`、`readText`、`exists`、`enumerateDirectory`、`getCurrentDirectory`、`getAbsolutePath` を利用できます。
 
 ```luau
 local sn = require("@sinen")

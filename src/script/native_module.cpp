@@ -14,6 +14,7 @@
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
 #include <Windows.h>
+#include <SDL3/SDL_filesystem.h>
 #else
 #include <dlfcn.h>
 #endif
@@ -278,7 +279,7 @@ bool NativeModuleManager::loadPlugin(lua_State *state, std::string_view name) {
   }
   if (!fileName.has_filename() || fileName.has_root_path() ||
       fileName.filename() != fileName) {
-    data.error = "plugin name must name a file in the current directory";
+    data.error = "plugin name must be a file name";
     return false;
   }
   if (!fileName.has_extension()) {
@@ -304,7 +305,16 @@ bool NativeModuleManager::loadPlugin(lua_State *state, std::string_view name) {
         (name.starts_with("lib") ? std::string() : std::string("lib")) +
         pathToUtf8(fileName);
 #else
-    const std::string path = pathToUtf8(currentDirectory / fileName);
+    auto pluginPath = currentDirectory / fileName;
+#if defined(_WIN32)
+    if (!std::filesystem::exists(pluginPath, filesystemError) &&
+        !filesystemError) {
+      if (const char *basePath = SDL_GetBasePath()) {
+        pluginPath = std::filesystem::u8path(basePath) / fileName;
+      }
+    }
+#endif
+    const std::string path = pathToUtf8(pluginPath);
 #endif
     if (!load(state, path)) {
       return false;

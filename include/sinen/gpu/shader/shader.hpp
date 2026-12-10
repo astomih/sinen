@@ -27,8 +27,6 @@ public:
   static constexpr const char *metaTableName() { return "sn.Shader"; }
 
   void load(StringView name, ShaderStage stage);
-  void compileAndLoad(StringView name, ShaderStage stage);
-  void compileAndLoad(StringView name, ShaderStage stage, ShaderFormat format);
 
   bool isReady() const;
   Ptr<gpu::Shader> getRaw();

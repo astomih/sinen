@@ -1,6 +1,6 @@
 # Sinen
 
-Sinen は Luau と Slang を使うクリエイティブコーディング向けのフレームワークです。
+Sinen は Luau を使うクリエイティブコーディング向けのフレームワークです。
 
 <p align="center"><a href="https://astomih.github.io/sinen"><img src="https://raw.githubusercontent.com/astomih/sinen/main/docs/docs/logo/logo_bg_white.png" width="480" alt="Sinen のロゴ"></a></p>
 
@@ -29,6 +29,8 @@ Sinen の描画には Vulkan 1.2 に対応したデバイスとドライバー�
 build\generate_msvc2026-debug.bat
 build\build_msvc2026-debug.bat
 ```
+
+組み込みシェーダーのソースを変更した場合は、`slangc.exe` と `xxd.exe` を PATH に追加し、`build\build_builtin_shaders.bat` を実行してから Sinen を再ビルドしてください。
 
 Android をビルドする場合は、`ANDROID_NDK_ROOT` に Android NDK のパスを設定し、上の Windows Debug ビルドに続けて `build\generate_android.bat` と `build\build_android.bat` を実行します。
 

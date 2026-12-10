@@ -21,24 +21,6 @@ static int lShaderNew(lua_State *L) {
   udPushPtr<Shader>(L, std::move(shader));
   return 1;
 }
-static int lShaderCompileAndLoad(lua_State *L) {
-  const char *name = luaL_checkstring(L, 1);
-  if (!AssetReader::exists(name)) {
-    return luaLError2(L, "sn.Shader.compileAndLoad asset not found: %s", name);
-  }
-  ShaderStage stage = static_cast<ShaderStage>(luaL_checkinteger(L, 2));
-  auto shader = makePtr<Shader>();
-
-  if (lua_gettop(L) >= 3) {
-    auto format = static_cast<ShaderFormat>(luaL_checkinteger(L, 3));
-    shader->compileAndLoad(StringView(name), stage, format);
-  } else {
-    shader->compileAndLoad(StringView(name), stage);
-  }
-  udPushPtr<Shader>(L, std::move(shader));
-  return 1;
-}
-
 static int lShaderFromSpirv(lua_State *L) {
   size_t size = 0;
   const char *code = luaL_checklstring(L, 1, &size);
@@ -113,6 +95,5 @@ void registerShader(luau::table &sn) {
 
   shader.raw_static_function<lShaderNew>("new");
   shader.raw_static_function<lShaderFromSpirv>("fromSpirv");
-  shader.raw_static_function<lShaderCompileAndLoad>("compileAndLoad");
 }
 } // namespace sinen

@@ -360,7 +360,6 @@ export type ShaderFormat = {
 export type Shader = {
 	new: (path: string, shaderStage: ShaderStage) -> Shader,
 	fromSpirv: (code: string, shaderStage: ShaderStage) -> Shader,
-	compileAndLoad: (source: string, shaderStage: ShaderStage, shaderFormat: ShaderFormat?) -> Shader,
 	getCode: (self: Shader) -> Buffer,
 	getNumSamplers: (self: Shader) -> number,
 	getNumStorageBuffers: (self: Shader) -> number,

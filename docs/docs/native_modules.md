@@ -62,54 +62,6 @@ local nativeModule = require("@sinen/plugin/my_native_module")
 print(nativeModule.hello())
 ```
 
-拡張子を省略すると、Windows では `.dll`、Android では `.so` など、プラットフォームの拡張子が自動で補われます。プラグイン名にはディレクトリ区切りや絶対パスを指定できません。Windows ではカレントディレクトリを先に検索し、DLL が見つからなければ `sinen.exe` と同じディレクトリを検索します。Android では `loadPlugin("shader_compiler")` が APK 内の `libshader_compiler.so` をアプリのリンカー名前空間からロードします。それ以外の環境ではプロセスのカレントディレクトリ直下からロードされます。プラグインのモジュールテーブルは `SINEN_LUA_PLUGIN_REGISTRY_PREFIX` と同じプラグイン名を組み合わせたキーへ登録してください。ロード後は `require("@sinen/plugin/<プラグイン名>")` で取得できます。
+拡張子を省略すると、Windows では `.dll`、Android では `.so` など、プラットフォームの拡張子が自動で補われます。プラグイン名にはディレクトリ区切りや絶対パスを指定できません。Windows ではカレントディレクトリを先に検索し、DLL が見つからなければ `sinen.exe` と同じディレクトリを検索します。Android では `loadPlugin("my_native_module")` が APK 内の `libmy_native_module.so` をアプリのリンカー名前空間からロードします。それ以外の環境ではプロセスのカレントディレクトリ直下からロードされます。プラグインのモジュールテーブルは `SINEN_LUA_PLUGIN_REGISTRY_PREFIX` と同じプラグイン名を組み合わせたキーへ登録してください。ロード後は `require("@sinen/plugin/<プラグイン名>")` で取得できます。
 
 C++ からは `sinen::Script::load_plugin(name)` を使用できます。失敗理由は `sinen::Script::getPluginError()` で取得できます。同じプラグインを再度指定した場合は既にロード済みとして成功します。従来の `loadNativeModule` は互換エイリアスとして残り、同じ検索規則が適用されます。
-
-## nativefs
-
-`SINEN_PLUGIN_NATIVEFS=ON` で構成すると、サンドボックス外の絶対パスを読み取れる `nativefs` プラグインをビルドします。このオプションはデフォルトで `OFF` です。生成されたプラグインを上記の検索先に置いてロードすると、`require("@sinen/plugin/nativefs")` から `read`、`readText`、`exists`、`enumerateDirectory`、`getCurrentDirectory`、`getAbsolutePath` を利用できます。
-
-```luau
-local sn = require("@sinen")
-local ok, err = sn.Script.loadPlugin("nativefs")
-if not ok then
-  error(err)
-end
-
-local nativefs = require("@sinen/plugin/nativefs")
-local text, readError = nativefs.readText("C:/data/example.txt")
-if not text then
-  error(readError)
-end
-```
-
-`nativefs` は意図的に通常の `sn.Filesystem` のサンドボックスを迂回します。信頼できるスクリプトからだけロードしてください。
-
-## ocean
-
-スクリプトが有効な構成では `SINEN_PLUGIN_OCEAN` は標準で `ON` です。
-`sn.Script.loadPlugin("ocean")` でロードし、`require("@sinen/plugin/ocean")` で取得します。
-Phillips / JONSWAP の FFT 風浪と独立したうねり、水平変位、法線、白波マスク、再利用可能なメッシュバッファを生成します。
-詳細は [Ocean の API とサンプル](https://github.com/astomih/sinen/blob/main/plugins/ocean/README.md) を参照してください。
-
-## shader_compiler
-
-`--sinen_shader_compiler=y` で構成すると、Slang と ShaderCompiler 実装を含む `shader_compiler` プラグインをビルドします。デフォルトで有効です。Slang はSinen本体にはリンクされません。
-
-```luau
-local sn = require("@sinen")
-local ok, err = sn.Script.loadPlugin("shader_compiler")
-if not ok then
-  error(err)
-end
-
-local ShaderCompiler = require("@sinen/plugin/shader_compiler")
-local compiled = ShaderCompiler.compile(
-  "shader.slang",
-  sn.ShaderStage.Fragment,
-  sn.ShaderFormat.SPIRV
-)
-```
-
-返される `code` は SPIR-V のバイナリ文字列です。`sn.Shader.fromSpirv(code, stage)` で読み込むか、`sn.Filesystem.writeText` で `.spv` ファイルに保存できます。保存したファイルは `sn.Shader.new(path, stage)` で読み込めます。`sn.Shader.compileAndLoad` を使う場合も、先にプラグインをロードしてください。

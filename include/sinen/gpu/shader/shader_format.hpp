@@ -3,7 +3,6 @@
 
 namespace sinen {
 enum class ShaderFormat {
-  // Keep these values stable for the shader compiler plugin ABI.
   SPIRV = 0,
   SPIRV_1_3 = 4,
 };

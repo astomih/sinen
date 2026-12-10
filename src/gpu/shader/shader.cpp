@@ -8,7 +8,6 @@
 #include <core/thread/global_thread_pool.hpp>
 #include <core/thread/load_context.hpp>
 
-#include "shader_compiler_service.hpp"
 #include "spirv_shader.hpp"
 
 #include <algorithm>
@@ -130,30 +129,6 @@ void Shader::load(StringView path, ShaderStage stage) {
     const auto code = AssetReader::readAsString(path);
     return Array<char>(code.begin(), code.end());
   });
-}
-
-void Shader::compileAndLoad(StringView path, ShaderStage stage) {
-  compileAndLoad(path, stage, ShaderFormat::SPIRV);
-}
-
-void Shader::compileAndLoad(StringView path, ShaderStage stage,
-                            ShaderFormat format) {
-  loadAsync("Shader::compileAndLoad(" + String(path) + ")", stage,
-            [path = String(path), stage, format] {
-              const auto source = AssetReader::readAsString(path);
-              const auto modulePath = AssetReader::getLoadPath(path);
-              const auto dot = path.find_last_of('.');
-              const auto moduleName = StringView(path).substr(0, dot);
-              CompiledShader compiled;
-              std::string error;
-              if (!compileShaderSource(moduleName, modulePath, source, stage,
-                                       format, compiled, error)) {
-                Log::error("Shader::compileAndLoad({}) failed: {}", path,
-                           error);
-                return Array<char>();
-              }
-              return std::move(compiled.code);
-            });
 }
 
 bool Shader::isReady() const { return data && data->shader; }

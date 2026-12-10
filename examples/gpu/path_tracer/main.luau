@@ -18,9 +18,9 @@ local closestHit: sn.Shader? = nil
 local pipeline: sn.RaytracingPipeline? = nil
 
 if supported then
-	raygen = sn.Shader.compileAndLoad("path_tracer.slang", sn.ShaderStage.RayGeneration)
-	miss = sn.Shader.compileAndLoad("path_tracer.slang", sn.ShaderStage.Miss)
-	closestHit = sn.Shader.compileAndLoad("path_tracer.slang", sn.ShaderStage.ClosestHit)
+	raygen = sn.Shader.new("path_tracer.rgen.spv", sn.ShaderStage.RayGeneration)
+	miss = sn.Shader.new("path_tracer.rmiss.spv", sn.ShaderStage.Miss)
+	closestHit = sn.Shader.new("path_tracer.rchit.spv", sn.ShaderStage.ClosestHit)
 
 	local p = sn.Raytracing.Pipeline.new()
 	p:addShader(raygen :: sn.Shader, "RayGenMain")

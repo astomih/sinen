@@ -12,27 +12,12 @@ local windows = is_plat("windows")
 local mode = get_config("mode") or "release"
 local debug = mode == "debug"
 
-option("sinen_shader_compiler")
-set_default(true)
-option_end()
 option("sinen_profiler")
 set_default(true)
 option_end()
 option("sinen_cpp_tests")
 set_default(not android)
 option_end()
-option("sinen_nativefs")
-set_default(false)
-option_end()
-
-local slang = has_config("sinen_shader_compiler")
-
-option("sinen_slang_generators")
-set_default("")
-set_showmenu(true)
-set_description("Host Slang generator directory for Android")
-option_end()
-
 local function dependency(name, shared)
 	target(name)
 	set_kind(android and shared and "shared" or "static")
@@ -132,7 +117,6 @@ set_kind("phony")
 set_default(false)
 set_targetdir(vendor)
 set_policy("build.fence", true)
-set_values("sinen.slang", slang)
 on_build(function(target)
 	local config = import("core.project.config", { anonymous = true })
 	local option = import("core.base.option", { anonymous = true })
@@ -151,7 +135,7 @@ on_build(function(target)
 	local mode = config.mode() == "debug" and "Debug" or "Release"
 	local toolchain = target:toolchain(windows and "msvc" or "ndk")
 	local envs = toolchain and table.copy(toolchain:runenvs()) or {}
-	local cmake = assert(find_tool("cmake"), "CMake is required to build SDL and Slang").program
+	local cmake = assert(find_tool("cmake"), "CMake is required to build SDL").program
 	local jobs = tostring(option.get("jobs") or os.default_njob())
 	local common = {
 		"-G",
@@ -214,49 +198,6 @@ on_build(function(target)
 		SDL_INSTALL = "OFF",
 	}, android and "SDL3-shared" or "SDL3-static")
 	stage(sdl, windows and "SDL3-static.lib" or android and "libSDL3.so" or "libSDL3.a", "SDL3")
-
-	if target:values("sinen.slang") then
-		local options = {
-			SLANG_LIB_TYPE = "SHARED",
-			SLANG_ENABLE_SLANG_GLSLANG = "OFF",
-			SLANG_SLANG_LLVM_FLAVOR = "DISABLE",
-			LZ4_BUILD_CLI = "OFF",
-			SLANG_RHI_ENABLE = "OFF",
-			SLANG_ENABLE_SLANG_RHI = "OFF",
-			SLANG_ENABLE_SLANG_PROXY = "OFF",
-			SLANG_EXCLUDE_DAWN = "ON",
-			SLANG_EXCLUDE_TINT = "ON",
-			SLANG_EMBED_CORE_MODULE = android and "OFF" or "ON",
-			SLANG_EMBED_CORE_MODULE_SOURCE = android and "ON" or "OFF",
-		}
-		local disabled = { "GFX", "SLANGD", "SLANGC", "SLANGI", "TESTS", "EXAMPLES", "REPLAYER", "DXIL" }
-		if android then
-			table.join2(disabled, { "CUDA", "OPTIX", "NVAPI", "SLANGRT", "XLIB", "AFTERMATH" })
-			options.SLANG_ENABLE_PREBUILT_BINARIES = "OFF"
-		end
-		for _, feature in ipairs(disabled) do
-			options["SLANG_ENABLE_" .. feature] = "OFF"
-		end
-		if windows then
-			options.CMAKE_C_FLAGS = "/utf-8"
-		end
-		local generators = config.get("sinen_slang_generators")
-		if not generators or #generators == 0 then
-			generators = os.getenv("SINEN_SLANG_GENERATORS_PATH")
-		end
-		if android and generators and #generators > 0 then
-			options.SLANG_GENERATORS_PATH = path.absolute(generators, root)
-		end
-		local dir = build("slang", "plugins/shader_compiler/libs/slang", options, "slang")
-		if windows then
-			stage(dir, mode .. "/lib/slang-compiler*.lib", "slang-compiler")
-			local dll = assert(os.files(path.join(dir, mode, "bin/slang-compiler*.dll"))[1], "No Slang compiler DLL")
-			copy_if_changed(dll, path.join(path.directory(vendor), path.filename(dll)))
-		else
-			stage(dir, mode .. "/lib/libslang-compiler.so", "slang-compiler")
-			stage(dir, "external/miniz/libminiz.so", "miniz")
-		end
-	end
 end)
 target_end()
 
@@ -300,7 +241,6 @@ on_build(function(target)
 			23,
 			"MIT license for the in-application API header.",
 		},
-		{ "Slang", "https://github.com/shader-slang/slang", "plugins/shader_compiler/libs/slang/LICENSE", 0, "" },
 		{ "SPIRV-Reflect", "https://github.com/KhronosGroup/SPIRV-Reflect", "libs/spirv-reflect/LICENSE", 0, "" },
 		{ "stb", "https://github.com/nothings/stb", "libs/stb/LICENSE", 0, "" },
 		{ "TinyEXR", "https://github.com/syoyo/tinyexr", "libs/tinyexr/LICENSE", 0, "" },
@@ -323,14 +263,6 @@ on_build(function(target)
 		{ "Zstandard", "https://github.com/facebook/zstd", "libs/ktx-software/external/basis_universal/zstd/LICENSE", 0, "" },
 		{ "miniz (TinyEXR)", "https://github.com/richgel999/miniz", "libs/tinyexr/deps/miniz/LICENSE", 0, "" },
 		{ "libbacktrace (Tracy)", "https://github.com/ianlancetaylor/libbacktrace", "libs/tracy/public/libbacktrace/LICENSE", 0, "" },
-		{ "Slang (Apache 2.0)", "https://github.com/shader-slang/slang", "plugins/shader_compiler/libs/slang/LICENSES/Apache-2.0.txt", 0, "" },
-		{ "cmark-gfm", "https://github.com/swiftlang/swift-cmark", "plugins/shader_compiler/libs/slang/external/cmark/COPYING", 0, "" },
-		{ "fast_float", "https://github.com/fastfloat/fast_float", "plugins/shader_compiler/libs/slang/external/fast_float/LICENSE-MIT", 0, "" },
-		{ "Lua (Slang)", "https://github.com/lua/lua", "plugins/shader_compiler/libs/slang/external/lua/LICENSE", 0, "" },
-		{ "LZ4", "https://github.com/lz4/lz4", "plugins/shader_compiler/libs/slang/external/lz4/lib/LICENSE", 0, "" },
-		{ "miniz (Slang)", "https://github.com/richgel999/miniz", "plugins/shader_compiler/libs/slang/external/miniz/LICENSE", 0, "" },
-		{ "SPIRV-Headers", "https://github.com/KhronosGroup/SPIRV-Headers", "plugins/shader_compiler/libs/slang/external/spirv-headers/LICENSE", 0, "" },
-		{ "unordered_dense", "https://github.com/martinus/unordered_dense", "plugins/shader_compiler/libs/slang/external/unordered_dense/LICENSE", 0, "" },
 	}
 
 	local output = path.join(target:targetdir(), "licenses_data.hpp")
@@ -422,16 +354,10 @@ local function vendor_includes()
 		"libs/luau/Common/include",
 		"libs/luau-debugger/debugger/include",
 		"libs/tracy/public",
-		"plugins/ocean/include",
-		"plugins/shader_compiler/include",
-		"plugins/nativefs/include",
 		"tests/cpp/googletest/googletest/include",
 		generated,
 		path.join(vendor, "sdl-vulkan/include-revision")
 	)
-	if slang then
-		add_includedirs("plugins/shader_compiler/libs/slang/include")
-	end
 end
 
 local function common()
@@ -518,17 +444,8 @@ for _, name in ipairs(modules) do
 end
 
 local function link_vendor()
-	local links = { "SDL3" }
-	if slang then
-		table.insert(links, "slang-compiler")
-		if android then
-			table.insert(links, "miniz")
-		end
-	end
-	for _, lib in ipairs(links) do
-		local filename = windows and (lib .. ".lib") or ("lib" .. lib .. (android and ".so" or ".a"))
-		add_links(path.join(vendor, "link", filename))
-	end
+	local sdl = windows and "SDL3.lib" or (android and "libSDL3.so" or "libSDL3.a")
+	add_links(path.join(vendor, "link", sdl))
 	add_deps("ktx_read", "box2d", "box3d", "msdfgen-core", "meshoptimizer", "sinen_vendor_luau")
 	if has_config("sinen_profiler") then
 		add_deps("TracyClient")
@@ -588,28 +505,6 @@ local function lua_module(name, files)
 			.. (windows and ".dll" or ".so")
 	)
 	add_files(table.unpack(files))
-	if name == "sinen_plugin_ocean" then
-		add_deps("sinen_ocean")
-	end
-	link_vendor()
-	target_end()
-end
-
-target("sinen_ocean")
-set_kind("static")
-common()
-add_files("plugins/ocean/source/ocean.cpp")
-target_end()
-lua_module("sinen_plugin_ocean", { "plugins/ocean/source/plugin.cpp" })
-if not android then
-	lua_module(
-		"sinen_plugin_luau_to_cpp",
-		{ "plugins/luau_to_cpp/source/plugin.cpp", "plugins/luau_to_cpp/source/converter.cpp" }
-	)
-	target("sinen_luau_to_cpp")
-	set_kind("binary")
-	common()
-	add_files("plugins/luau_to_cpp/source/cli.cpp", "plugins/luau_to_cpp/source/converter.cpp")
 	link_vendor()
 	target_end()
 end
@@ -619,25 +514,12 @@ set_kind("shared")
 common()
 set_filename(windows and "fps_collision.dll" or "fps_collision.so")
 add_files("game/fps/plugin/plugin.cpp")
-add_includedirs(path.join(output, "game/fps/plugin"))
 add_deps("sinen_core")
 link_vendor()
 after_build(function(target)
 	os.cp(target:targetfile(), path.join(root, "game/fps"))
 end)
 target_end()
-
-if has_config("sinen_nativefs") then
-	lua_module("sinen_plugin_nativefs", { "plugins/nativefs/source/nativefs.cpp" })
-end
-if slang then
-	lua_module("sinen_plugin_shader_compiler", {
-		"plugins/shader_compiler/source/plugin.cpp",
-		"plugins/shader_compiler/source/shader_compiler.cpp",
-	})
-	target("sinen_plugin_shader_compiler")
-	add_defines("SINEN_SHADER_COMPILER_PLUGIN_BUILD")
-end
 
 if has_config("sinen_cpp_tests") then
 	if windows then
@@ -668,12 +550,6 @@ if has_config("sinen_cpp_tests") then
 			add_defines(
 				'SINEN_TEST_RENDERDOC_PATH="' .. path.join(output, "sinen_test_renderdoc.dll"):gsub("\\", "/") .. '"'
 			)
-		elseif name == "sinen_ocean_render_tests" then
-			add_defines(
-				'SINEN_TEST_OCEAN_SOURCE="'
-					.. path.join(root, "examples/graphics/ocean/ocean.slang"):gsub("\\", "/")
-					.. '"'
-			)
 		elseif name == "sinen_engine_binding_tests" and windows then
 			add_defines('SINEN_TEST_FPS_DIR="' .. path.join(root, "game/fps"):gsub("\\", "/") .. '"')
 			add_deps("sinen_plugin_fps_collision")
@@ -685,8 +561,6 @@ if has_config("sinen_cpp_tests") then
 				'SINEN_TEST_FAILING_NATIVE_MODULE_PATH="'
 					.. path.join(output, "sinen_test_failing_native_module.dll"):gsub("\\", "/")
 					.. '"',
-				'SINEN_TEST_OCEAN_PATH="' .. path.join(output, "ocean.dll"):gsub("\\", "/") .. '"',
-				'SINEN_TEST_LUAU_TO_CPP_DIR="' .. output:gsub("\\", "/") .. '"',
 				'SINEN_TEST_FPS_DIR="' .. path.join(root, "game/fps"):gsub("\\", "/") .. '"'
 			)
 			add_defines('SINEN_TEST_SHARED_BINDING_CONSUMER_PATH="'
@@ -695,24 +569,8 @@ if has_config("sinen_cpp_tests") then
 				"sinen_test_native_module",
 				"sinen_test_shared_binding_consumer",
 				"sinen_test_failing_native_module",
-				"sinen_plugin_ocean",
 				"sinen_plugin_fps_collision"
 			)
-			if slang then
-				add_defines(
-					'SINEN_TEST_SHADER_COMPILER_PLUGIN_PATH="'
-						.. path.join(output, "shader_compiler.dll"):gsub("\\", "/")
-						.. '"'
-				)
-				add_deps("sinen_plugin_shader_compiler")
-			end
-			if has_config("sinen_nativefs") then
-				add_defines(
-					'SINEN_TEST_NATIVEFS_PATH="' .. path.join(output, "nativefs.dll"):gsub("\\", "/") .. '"',
-					'SINEN_TEST_SOURCE_DIR="' .. root:gsub("\\", "/") .. '"'
-				)
-				add_deps("sinen_plugin_nativefs")
-			end
 		end
 		set_rundir(output)
 		add_tests("default")
@@ -720,7 +578,6 @@ if has_config("sinen_cpp_tests") then
 	end
 	test_target("sinen_allocator_tests", { "tests/cpp/allocator_tests.cpp" }, { "sinen_core" })
 	test_target("sinen_license_report_tests", { "tests/cpp/license_report_tests.cpp" }, { "sinen_core" })
-	test_target("sinen_ocean_tests", { "tests/cpp/ocean_tests.cpp" }, { "sinen_ocean" })
 	local gi_files = { "tests/cpp/global_illumination_tests.cpp" }
 	if windows then
 		table.insert(gi_files, "tests/cpp/realtime_gi_tests.cpp")
@@ -796,21 +653,6 @@ if has_config("sinen_cpp_tests") then
 			{ "tests/cpp/renderdoc_tests.cpp" },
 			{ "sinen_gpu", "sinen_core", "sinen_math", "sinen_test_renderdoc" }
 		)
-		if slang then
-			test_target("sinen_ocean_render_tests", { "tests/cpp/ocean_render_tests.cpp" }, {
-				"sinen_script",
-				"sinen_ocean",
-				"sinen_graphics",
-				"sinen_gpu",
-				"sinen_platform",
-				"sinen_audio",
-				"sinen_physics",
-				"sinen_renderer",
-				"sinen_core",
-				"sinen_math",
-				"sinen_plugin_shader_compiler",
-			})
-		end
 		test_target(
 			"sinen_gamepad_tests",
 			{ "tests/cpp/gamepad_tests.cpp" },
@@ -835,9 +677,6 @@ if android then
 	set_kind("phony")
 	add_deps("sinen")
 	add_deps("ktx_read", "box2d", "box3d", "msdfgen-core", "cppdap")
-	if slang then
-		add_deps("sinen_plugin_shader_compiler")
-	end
 	if has_config("sinen_profiler") then
 		add_deps("TracyClient")
 	end
@@ -855,7 +694,6 @@ if android then
 			"msdfgen-core",
 			"cppdap",
 			"TracyClient",
-			"sinen_plugin_shader_compiler",
 		}) do
 			local dep = target:dep(name)
 			if dep then
@@ -863,11 +701,6 @@ if android then
 			end
 		end
 		os.cp(path.join(upstream, "libSDL3.so"), destination)
-		if target:dep("sinen_plugin_shader_compiler") then
-			for _, name in ipairs({ "slang-compiler", "miniz" }) do
-				os.cp(path.join(upstream, "lib" .. name .. ".so"), destination)
-			end
-		end
 	end)
 	target_end()
 end

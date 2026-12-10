@@ -10,14 +10,12 @@
 #include <core/logger/log.hpp>
 #include <core/thread/load_context.hpp>
 #include <core/thread/task_group.hpp>
-#include <gpu/shader/shader_compiler_plugin.h>
 #include <graphics/graphics.hpp>
 #include <platform/io/asset_reader.hpp>
 #include <platform/io/filesystem.hpp>
 #include <platform/window/window.hpp>
 
 #include "bindings/luaapi.hpp"
-#include "gpu/shader/shader_compiler_service.hpp"
 #include "native_module.hpp"
 #include "require.hpp"
 #include "require_alias.hpp"
@@ -208,7 +206,6 @@ void registerRenderTexture(luau::table &);
 void registerSound(luau::table &);
 void registerSynth(luau::table &);
 void registerShader(luau::table &);
-void registerShaderCompilerPluginBinding(lua_State *);
 void registerPipeline(luau::table &);
 void registerComputeBuffer(luau::table &);
 void registerComputePipeline(luau::table &);
@@ -400,7 +397,6 @@ void Script::shutdown() {
   }
   debugger.reset();
   if (!gLua) {
-    unregisterShaderCompilerPlugin();
     nativeModuleManager().unload();
     return;
   }
@@ -427,7 +423,6 @@ void Script::shutdown() {
   resetExternalFileCallbacks(gLua);
   lua_gc(gLua, LUA_GCCOLLECT, 0);
   lua_gc(gLua, LUA_GCCOLLECT, 0);
-  unregisterShaderCompilerPlugin();
   nativeModuleManager().close(gLua);
   lua_close(gLua);
   nativeModuleManager().unload();
@@ -816,24 +811,6 @@ bool Script::load_plugin(StringView pluginName) {
     Log::error("Failed to load plugin '{}': {}", pluginName,
                nativeModuleManager().lastError());
     return false;
-  }
-
-  void *compilerSymbol = nativeModuleManager().lastPluginSymbol(
-      SINEN_SHADER_COMPILER_PLUGIN_API_SYMBOL);
-  if (compilerSymbol) {
-    sinen_shader_compiler_get_api_fn getCompilerApi = nullptr;
-    static_assert(sizeof(getCompilerApi) == sizeof(compilerSymbol));
-    std::memcpy(&getCompilerApi, &compilerSymbol, sizeof(getCompilerApi));
-
-    std::string error;
-    if (!getCompilerApi ||
-        !registerShaderCompilerPlugin(getCompilerApi(), error)) {
-      nativeModuleManager().setLastError(std::move(error));
-      Log::error("Failed to register shader compiler plugin '{}': {}",
-                 pluginName, nativeModuleManager().lastError());
-      return false;
-    }
-    registerShaderCompilerPluginBinding(gLua);
   }
   return true;
 }

@@ -12,9 +12,9 @@ local status = if supported
 	then "Compiling ray tracing shaders..."
 	else "Ray tracing is not supported by this backend/device"
 
-local raygen: sn.Shader = sn.Shader.compileAndLoad("raytrace.slang", sn.ShaderStage.RayGeneration)
-local miss: sn.Shader = sn.Shader.compileAndLoad("raytrace.slang", sn.ShaderStage.Miss)
-local closestHit: sn.Shader = sn.Shader.compileAndLoad("raytrace.slang", sn.ShaderStage.ClosestHit)
+local raygen: sn.Shader = sn.Shader.new("raytrace.rgen.spv", sn.ShaderStage.RayGeneration)
+local miss: sn.Shader = sn.Shader.new("raytrace.rmiss.spv", sn.ShaderStage.Miss)
+local closestHit: sn.Shader = sn.Shader.new("raytrace.rchit.spv", sn.ShaderStage.ClosestHit)
 local pipeline: sn.RaytracingPipeline? = nil
 if supported then
 

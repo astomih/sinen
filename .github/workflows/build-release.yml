@@ -90,20 +90,9 @@ jobs:
           name: sinen-exe
           path: dist/sinen.exe
 
-      - name: Upload Slang Host Generators
-        uses: actions/upload-artifact@v4
-        with:
-          name: slang-host-generators
-          path: |
-            build/windows-release/vendor/upstream/slang/generators/Release/bin/*.exe
-            build/windows-release/vendor/upstream/slang/generators/Release/bin/*.dll
-          if-no-files-found: error
-
   build_android:
     name: Build Android
     runs-on: windows-2022
-    needs:
-      - build_windows
     env:
       ANDROID_CMAKE_VERSION: 4.1.1
       ANDROID_NDK_VERSION: 28.1.13356709
@@ -159,26 +148,8 @@ jobs:
           "ANDROID_SDK_ROOT=$sdkRoot" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           "ANDROID_NDK_ROOT=$sdkRoot\ndk\$env:ANDROID_NDK_VERSION" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
-      - name: Download Slang Host Generators
-        uses: actions/download-artifact@v4
-        with:
-          name: slang-host-generators
-          path: build/android-host-generators
-
-      - name: Restore Android Dependency Cache
-        uses: actions/cache@v4
-        with:
-          path: |
-            build/android/arm64-v8a_28_Release/vendor/upstream/slang/_deps
-            build/android/arm64-v8a_28_Release/vendor/upstream/slang/*-android-*
-          key: ${{ runner.os }}-android-release-deps-v3-${{ hashFiles('xmake.lua', 'xmake/**', '.gitmodules', 'plugins/shader_compiler/libs/slang/CMakeLists.txt') }}
-          restore-keys: |
-            ${{ runner.os }}-android-release-deps-v3-
-
       - name: Configure Android
         shell: cmd
-        env:
-          SINEN_SLANG_GENERATORS_PATH: ${{ github.workspace }}\build\android-host-generators
         run: build\generate_android.bat
 
       - name: Build Android Native Libraries

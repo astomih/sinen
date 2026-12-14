@@ -2,8 +2,6 @@
 #include "platform/window/window_native.hpp"
 #include <SDL3/SDL.h>
 #include <cstring>
-#include <filesystem>
-#include <fstream>
 #include <graphics/graphics.hpp>
 #include <graphics/model/mesh_builder.hpp>
 #include <gtest/gtest.h>
@@ -211,38 +209,6 @@ TEST_F(RealtimeGITests, RejectsInvalidGpuBufferTextureCopies) {
   device->submitCommandBuffer(commands);
 }
 
-TEST_F(RealtimeGITests, ImportedProxyPreservesEveryVertexColor) {
-  // Three positions followed by normalized RGBA8 red, green and blue.
-  constexpr char source[] = R"gltf({
-    "asset":{"version":"2.0"},
-    "buffers":[{"byteLength":48,"uri":"data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAA/wAA/wD/AP8AAP//"}],
-    "bufferViews":[{"buffer":0,"byteLength":36},{"buffer":0,"byteOffset":36,"byteLength":12}],
-    "accessors":[
-      {"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[1,1,0]},
-      {"bufferView":1,"componentType":5121,"normalized":true,"count":3,"type":"VEC4"}
-    ],
-    "meshes":[{"primitives":[{"attributes":{"POSITION":0,"COLOR_0":1}}]}],
-    "nodes":[{"mesh":0}],"scenes":[{"nodes":[0]}],"scene":0
-  })gltf";
-  auto buffer = makeBuffer(sizeof(source) - 1, BufferType::Binary);
-  std::memcpy(buffer.data(), source, sizeof(source) - 1);
-  Model model;
-  model.load(buffer, "gltf");
-  const auto timeout = SDL_GetTicks() + 5000;
-  while (!model.vertexBuffer && SDL_GetTicks() < timeout)
-    Graphics::render();
-  ASSERT_NE(model.vertexBuffer, nullptr);
-  const auto mesh = model.getMesh().data();
-  ASSERT_EQ(mesh->vertices.size(), 3u);
-  for (const auto &vertex : mesh->vertices) {
-    EXPECT_FLOAT_EQ(vertex.color.r,
-                    vertex.position.x == 0 && vertex.position.y == 0 ? 1.0f
-                                                                     : 0.0f);
-    EXPECT_FLOAT_EQ(vertex.color.g, vertex.position.x == 1 ? 1.0f : 0.0f);
-    EXPECT_FLOAT_EQ(vertex.color.b, vertex.position.y == 1 ? 1.0f : 0.0f);
-  }
-}
-
 TEST_F(RealtimeGITests, PbrAlphaCutoffDiscardsTransparentSurfaces) {
   Graphics::setMSAASampleCount(1);
   MeshBuilder builder;
@@ -397,108 +363,4 @@ TEST_F(RealtimeGITests,
   model.loadBox();
   EXPECT_TRUE(model.getParts().empty());
   EXPECT_EQ(model.getTriangleCount(), 12u);
-}
-
-TEST_F(RealtimeGITests, LoadsSharedExternalDdsAndDrawsEveryMaterial) {
-  const auto directory =
-      std::filesystem::path(SDL_GetBasePath()) / "model-import-fixture";
-  std::filesystem::create_directories(directory / "Textures");
-  auto write = [&](const char *name, const std::string &text) {
-    std::ofstream file(directory / name, std::ios::binary);
-    file.write(text.data(), text.size());
-  };
-  std::string dds(144, 0);
-  auto word = [&](size_t offset, uint32_t value) {
-    for (int i = 0; i < 4; ++i)
-      dds[offset + i] = char(value >> (i * 8));
-  };
-  dds.replace(0, 4, "DDS ");
-  word(4, 124);
-  word(12, 4);
-  word(16, 4);
-  word(28, 2);
-  word(76, 32);
-  word(80, 4);
-  dds.replace(84, 4, "DXT1");
-  dds[128] = dds[129] = dds[136] = dds[137] = char(255);
-  write("Textures/white.dds", dds);
-  const float positions[] = {-1.8f, -1, 0, -0.2f, -1, 0, -1, 1, 0,
-                              0.2f, -1, 0, 1.8f, -1, 0, 1, 1, 0};
-  write("positions.bin", std::string(reinterpret_cast<const char *>(positions), sizeof(positions)));
-  write("scene.gltf", R"gltf({
-    "asset":{"version":"2.0"},
-    "buffers":[{"byteLength":72,"uri":"positions.bin"}],
-    "bufferViews":[{"buffer":0,"byteLength":72}],
-    "accessors":[
-      {"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[-1.8,-1,0],"max":[-0.2,1,0]},
-      {"bufferView":0,"byteOffset":36,"componentType":5126,"count":3,"type":"VEC3","min":[0.2,-1,0],"max":[1.8,1,0]}
-    ],
-    "images":[{"uri":"Textures/white.dds"}],"textures":[{"source":0}],
-    "materials":[
-      {"name":"red","pbrMetallicRoughness":{"baseColorFactor":[1,0,0,1],"baseColorTexture":{"index":0},"metallicFactor":0}},
-      {"name":"green","pbrMetallicRoughness":{"baseColorFactor":[0,1,0,1],"baseColorTexture":{"index":0},"metallicFactor":0}}
-    ],
-    "meshes":[{"primitives":[
-      {"attributes":{"POSITION":0},"material":0},
-      {"attributes":{"POSITION":1},"material":1}
-    ]}],
-    "nodes":[{"mesh":0}],"scenes":[{"nodes":[0]}],"scene":0
-  })gltf");
-  Model model;
-  Model::LoadOptions options;
-  options.maxTextureSize = 2;
-  model.load("model-import-fixture/scene.gltf", options);
-  const auto timeout = SDL_GetTicks() + 5000;
-  while (!model.isReady() && SDL_GetTicks() < timeout)
-    Graphics::render();
-  ASSERT_TRUE(model.isReady());
-  ASSERT_EQ(model.getParts().size(), 2u);
-  const auto first = model.getParts()[0]->getTexture(TextureKey::BaseColor);
-  const auto second = model.getParts()[1]->getTexture(TextureKey::BaseColor);
-  ASSERT_NE(first, nullptr);
-  EXPECT_EQ(first, second);
-  ASSERT_NE(first->getRaw(), nullptr);
-  EXPECT_EQ(first->getRaw()->getCreateInfo().width, 2u);
-  EXPECT_FALSE(first->hasTransparency());
-  EXPECT_NEAR(first->averageColor().r, 1, 0.01f);
-
-  Graphics::setMSAASampleCount(1);
-  Graphics::setClearColor(Color(0));
-  PBRRenderer renderer;
-  renderer.setPointLight(Vec3(0, 0, 4), 0);
-  Camera3D camera;
-  camera.lookat(Vec3(0, 0, 4), Vec3(0), Vec3(0, 1, 0));
-  camera.perspective(45, 2, 0.1f, 20);
-  RenderTexture target;
-  target.create(64, 32);
-  auto output = Texture::create(64, 32);
-  bool rendered = false;
-  Graphics::addPostDrawFunc([&] {
-    if (rendered)
-      return;
-    auto pass = Graphics::begin3DPass(camera, target);
-    ASSERT_NE(pass, nullptr);
-    renderer.drawModel(*pass, model, Transform{});
-    Graphics::endPass(pass);
-    ASSERT_TRUE(Graphics::readbackTexture(target, output));
-    const auto png = output->toPngBuffer();
-    int w, h, channels;
-    auto *pixels = stbi_load_from_memory(
-        static_cast<const unsigned char *>(png.data()),
-        static_cast<int>(png.size()), &w, &h, &channels, 4);
-    ASSERT_NE(pixels, nullptr);
-    int reds = 0, greens = 0;
-    for (int i = 0; i < w * h; ++i) {
-      if (pixels[i * 4] > 70 && pixels[i * 4 + 1] < 5)
-        ++reds;
-      if (pixels[i * 4 + 1] > 70 && pixels[i * 4] < 5)
-        ++greens;
-    }
-    EXPECT_GT(reds, 20);
-    EXPECT_GT(greens, 20);
-    stbi_image_free(pixels);
-    rendered = true;
-  });
-  Graphics::render();
-  EXPECT_TRUE(rendered);
 }

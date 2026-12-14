@@ -35,7 +35,6 @@ bool queryRayTracingSupport(VkPhysicalDevice pd,
                             const Array<VkExtensionProperties> &extensions) {
   if (!hasExtension(extensions, VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME) ||
       !hasExtension(extensions, VK_KHR_RAY_TRACING_PIPELINE_EXTENSION_NAME) ||
-      !hasExtension(extensions, VK_KHR_BUFFER_DEVICE_ADDRESS_EXTENSION_NAME) ||
       !hasExtension(extensions,
                     VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME)) {
     return false;
@@ -78,15 +77,10 @@ Device::Device(const CreateInfo &createInfo) : gpu::Device(createInfo) {}
 Device::~Device() {
   releaseResources();
 
-  if (acquireFence != VK_NULL_HANDLE) {
-    vkDestroyFence(device, acquireFence, nullptr);
-  }
-  if (imageAvailableSemaphore != VK_NULL_HANDLE) {
-    vkDestroySemaphore(device, imageAvailableSemaphore, nullptr);
-  }
-  if (renderFinishedSemaphore != VK_NULL_HANDLE) {
-    vkDestroySemaphore(device, renderFinishedSemaphore, nullptr);
-  }
+  if (timeline)
+    vkDestroySemaphore(device, timeline, nullptr);
+  if (pipelineCache)
+    vkDestroyPipelineCache(device, pipelineCache, nullptr);
   if (commandPool != VK_NULL_HANDLE) {
     vkDestroyCommandPool(device, commandPool, nullptr);
   }
@@ -113,6 +107,8 @@ void Device::releaseResources() {
   if (device != VK_NULL_HANDLE && !deviceLost) {
     vkDeviceWaitIdle(device);
   }
+  pending.clear();
+  available.clear();
   defaultSamplerObject.reset();
   defaultTexture.reset();
   defaultSampler = VK_NULL_HANDLE;
@@ -156,21 +152,27 @@ void Device::setDebugName(VkObjectType objectType, uint64_t objectHandle,
   vkSetDebugUtilsObjectNameEXT(device, &info);
 }
 
-void Device::claimWindow(void *windowPtr) {
+bool Device::claimWindow(void *windowPtr) {
   if (initialized) {
-    return;
+    return true;
   }
   window = static_cast<SDL_Window *>(windowPtr);
   if (!window) {
     SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Vulkan: window is null");
-    return;
+    return false;
   }
   initializeVulkan();
+  return initialized;
 }
 
 void Device::initializeVulkan() {
   if (volkInitialize() != VK_SUCCESS) {
     SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Vulkan: volkInitialize failed");
+    return;
+  }
+  if (volkGetInstanceVersion() < VK_API_VERSION_1_3) {
+    SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                 "Sinen requires Vulkan 1.3 or newer");
     return;
   }
   createInstance();
@@ -181,6 +183,8 @@ void Device::initializeVulkan() {
 
   setupDebugMessenger();
   createSurface();
+  if (!surface)
+    return;
   pickPhysicalDevice();
   createLogicalDevice();
   if (!device) {
@@ -198,22 +202,31 @@ void Device::initializeVulkan() {
     return;
   }
 
-  VkFenceCreateInfo fenceCI{};
-  fenceCI.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
-  vkCreateFence(device, &fenceCI, nullptr, &acquireFence);
-  VkSemaphoreCreateInfo semaphoreCI{};
-  semaphoreCI.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
-  vkCreateSemaphore(device, &semaphoreCI, nullptr, &imageAvailableSemaphore);
-  vkCreateSemaphore(device, &semaphoreCI, nullptr, &renderFinishedSemaphore);
+  VkSemaphoreTypeCreateInfo type{VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO};
+  type.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE;
+  VkSemaphoreCreateInfo semaphore{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+  semaphore.pNext = &type;
+  if (vkCreateSemaphore(device, &semaphore, nullptr, &timeline) != VK_SUCCESS) {
+    SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                 "Vulkan: timeline semaphore creation failed");
+    return;
+  }
+  VkPipelineCacheCreateInfo cache{VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
+  if (vkCreatePipelineCache(device, &cache, nullptr, &pipelineCache) !=
+      VK_SUCCESS)
+    pipelineCache = VK_NULL_HANDLE;
 
   VkPhysicalDeviceProperties props{};
   vkGetPhysicalDeviceProperties(physicalDevice, &props);
+  uniformAlignment = props.limits.minUniformBufferOffsetAlignment;
   uniformRange =
       std::min<VkDeviceSize>(65536, props.limits.maxUniformBufferRange);
 
   createSwapchain();
-  createDefaultResources();
-  if (!defaultSamplerObject || !defaultTexture) {
+  if (deviceLost || swapchainVkFormat == VK_FORMAT_UNDEFINED ||
+      (!swapchain && swapchainExtent.width && swapchainExtent.height))
+    return;
+  if (!createDefaultResources() || deviceLost) {
     disableRayTracing("Vulkan: default resource creation failed");
     return;
   }
@@ -256,7 +269,7 @@ void Device::createInstance() {
   appInfo.applicationVersion = VK_MAKE_VERSION(0, 1, 0);
   appInfo.pEngineName = "sinen";
   appInfo.engineVersion = VK_MAKE_VERSION(0, 1, 0);
-  appInfo.apiVersion = VK_API_VERSION_1_2;
+  appInfo.apiVersion = VK_API_VERSION_1_3;
 
   VkInstanceCreateInfo ci{};
   ci.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
@@ -314,7 +327,9 @@ void Device::pickPhysicalDevice() {
     Array<VkQueueFamilyProperties> families(count);
     vkGetPhysicalDeviceQueueFamilyProperties(pd, &count, families.data());
     for (uint32_t i = 0; i < count; ++i) {
-      if (!(families[i].queueFlags & VK_QUEUE_GRAPHICS_BIT)) {
+      constexpr VkQueueFlags required =
+          VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT;
+      if ((families[i].queueFlags & required) != required) {
         continue;
       }
       VkBool32 presentSupported = VK_FALSE;
@@ -329,6 +344,10 @@ void Device::pickPhysicalDevice() {
 
   int bestScore = -1;
   for (auto pd : devices) {
+    VkPhysicalDeviceProperties props{};
+    vkGetPhysicalDeviceProperties(pd, &props);
+    if (props.apiVersion < VK_API_VERSION_1_3)
+      continue;
     uint32_t qf = 0;
     if (!findQueue(pd, qf)) {
       continue;
@@ -337,29 +356,46 @@ void Device::pickPhysicalDevice() {
     vkEnumerateDeviceExtensionProperties(pd, nullptr, &extCount, nullptr);
     Array<VkExtensionProperties> exts(extCount);
     vkEnumerateDeviceExtensionProperties(pd, nullptr, &extCount, exts.data());
-    bool hasSwapchain = hasExtension(exts, VK_KHR_SWAPCHAIN_EXTENSION_NAME);
-    bool hasMaintenance1 =
-        hasExtension(exts, VK_KHR_MAINTENANCE1_EXTENSION_NAME);
-    bool hasRayTracing = queryRayTracingSupport(pd, exts);
-    bool hasRayQuery = hasRayTracing && queryRayQuerySupport(pd, exts);
-    VkPhysicalDeviceFeatures features{};
-    vkGetPhysicalDeviceFeatures(pd, &features);
-    if (!hasSwapchain || !hasMaintenance1 || !features.independentBlend ||
-        !features.imageCubeArray || !features.depthClamp ||
-        !features.shaderClipDistance || !features.drawIndirectFirstInstance ||
-        !features.sampleRateShading) {
+    if (!hasExtension(exts, VK_KHR_SWAPCHAIN_EXTENSION_NAME))
       continue;
-    }
-    VkPhysicalDeviceProperties props{};
-    vkGetPhysicalDeviceProperties(pd, &props);
+    VkPhysicalDeviceVulkan13Features v13{
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
+    VkPhysicalDeviceVulkan12Features v12{
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
+    VkPhysicalDeviceFeatures2 supported{
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+    supported.pNext = &v13;
+    v13.pNext = &v12;
+    vkGetPhysicalDeviceFeatures2(pd, &supported);
+    if (!v13.dynamicRendering || !v13.synchronization2 ||
+        !v12.timelineSemaphore)
+      continue;
+    VkFormatProperties depth{};
+    vkGetPhysicalDeviceFormatProperties(pd, VK_FORMAT_D32_SFLOAT_S8_UINT,
+                                        &depth);
+    if (!(depth.optimalTilingFeatures &
+          VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT))
+      continue;
     int score =
         (props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU) ? 1000 : 100;
     if (score > bestScore) {
       bestScore = score;
       physicalDevice = pd;
       queueFamilyIndex = qf;
-      rayTracingSupported = hasRayTracing;
-      rayQuerySupported = hasRayQuery;
+      const auto &features = supported.features;
+      enabledFeatures.independentBlend = features.independentBlend;
+      enabledFeatures.imageCubeArray = features.imageCubeArray;
+      enabledFeatures.depthClamp = features.depthClamp;
+      enabledFeatures.depthBiasClamp = features.depthBiasClamp;
+      enabledFeatures.fillModeNonSolid = features.fillModeNonSolid;
+      enabledFeatures.samplerAnisotropy = features.samplerAnisotropy;
+      enabledFeatures.shaderClipDistance = features.shaderClipDistance;
+      enabledFeatures.drawIndirectFirstInstance =
+          features.drawIndirectFirstInstance;
+      enabledFeatures.sampleRateShading = features.sampleRateShading;
+      maintenance4 = v13.maintenance4;
+      rayTracingSupported = queryRayTracingSupport(pd, exts);
+      rayQuerySupported = rayTracingSupported && queryRayQuerySupport(pd, exts);
     }
   }
 }
@@ -367,7 +403,9 @@ void Device::pickPhysicalDevice() {
 void Device::createLogicalDevice() {
   if (physicalDevice == VK_NULL_HANDLE) {
     SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                 "Vulkan: no suitable device found");
+                 "Vulkan: no compatible Vulkan 1.3 device with dynamic "
+                 "rendering, synchronization2, timeline semaphores, D32/S8 and "
+                 "graphics/compute/present support");
     return;
   }
 
@@ -388,27 +426,23 @@ void Device::createLogicalDevice() {
   queueCI.queueCount = 1;
   queueCI.pQueuePriorities = &priority;
 
-  VkPhysicalDeviceFeatures features{};
-  features.independentBlend = VK_TRUE;
-  features.imageCubeArray = VK_TRUE;
-  features.depthClamp = VK_TRUE;
-  features.shaderClipDistance = VK_TRUE;
-  features.drawIndirectFirstInstance = VK_TRUE;
-  features.sampleRateShading = VK_TRUE;
-
   auto tryCreateDevice = [&]() {
     Array<const char *> extensions;
     extensions.push_back(VK_KHR_SWAPCHAIN_EXTENSION_NAME);
-    extensions.push_back(VK_KHR_MAINTENANCE1_EXTENSION_NAME);
-
-    VkPhysicalDeviceBufferDeviceAddressFeatures bda{};
-    bda.sType =
-        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES;
+    VkPhysicalDeviceVulkan13Features v13{
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
+    v13.dynamicRendering = VK_TRUE;
+    v13.synchronization2 = VK_TRUE;
+    v13.maintenance4 = maintenance4;
+    VkPhysicalDeviceVulkan12Features v12{
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
+    v12.timelineSemaphore = VK_TRUE;
+    v12.bufferDeviceAddress = rayTracingSupported;
+    v13.pNext = &v12;
     VkPhysicalDeviceAccelerationStructureFeaturesKHR accelerationStructure{};
     accelerationStructure.sType =
         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR;
     accelerationStructure.accelerationStructure = VK_TRUE;
-    accelerationStructure.pNext = &bda;
     VkPhysicalDeviceRayTracingPipelineFeaturesKHR rayTracingPipeline{};
     rayTracingPipeline.sType =
         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_PIPELINE_FEATURES_KHR;
@@ -416,23 +450,17 @@ void Device::createLogicalDevice() {
     rayTracingPipeline.pNext = &accelerationStructure;
     VkPhysicalDeviceRayQueryFeaturesKHR rayQuery{};
     rayQuery.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR;
-    VkPhysicalDeviceFeatures2 features2{};
-    features2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
-    features2.features = features;
-    features2.pNext = &rayTracingPipeline;
-
     if (rayTracingSupported) {
-      extensions.push_back(VK_KHR_BUFFER_DEVICE_ADDRESS_EXTENSION_NAME);
+      v12.pNext = &rayTracingPipeline;
       extensions.push_back(VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME);
       extensions.push_back(VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME);
       extensions.push_back(VK_KHR_RAY_TRACING_PIPELINE_EXTENSION_NAME);
-      bda.bufferDeviceAddress = VK_TRUE;
     }
     if (rayQuerySupported) {
       extensions.push_back(VK_KHR_RAY_QUERY_EXTENSION_NAME);
       rayQuery.rayQuery = VK_TRUE;
-      rayQuery.pNext = features2.pNext;
-      features2.pNext = &rayQuery;
+      rayQuery.pNext = v12.pNext;
+      v12.pNext = &rayQuery;
     }
 
     VkDeviceCreateInfo ci{};
@@ -441,8 +469,8 @@ void Device::createLogicalDevice() {
     ci.pQueueCreateInfos = &queueCI;
     ci.enabledExtensionCount = static_cast<uint32_t>(extensions.size());
     ci.ppEnabledExtensionNames = extensions.data();
-    ci.pEnabledFeatures = rayTracingSupported ? nullptr : &features;
-    ci.pNext = rayTracingSupported ? &features2 : nullptr;
+    ci.pEnabledFeatures = &enabledFeatures;
+    ci.pNext = &v13;
     return vkCreateDevice(physicalDevice, &ci, nullptr, &device);
   };
 
@@ -470,49 +498,26 @@ void Device::createLogicalDevice() {
     props2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
     rayTracingPipelineProperties.sType =
         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_PIPELINE_PROPERTIES_KHR;
-    props2.pNext = &rayTracingPipelineProperties;
+    VkPhysicalDeviceAccelerationStructurePropertiesKHR acceleration{
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_PROPERTIES_KHR};
+    props2.pNext = &acceleration;
+    acceleration.pNext = &rayTracingPipelineProperties;
     vkGetPhysicalDeviceProperties2(physicalDevice, &props2);
+    storageAlignment =
+        std::max(rayTracingPipelineProperties.shaderGroupBaseAlignment,
+                 acceleration.minAccelerationStructureScratchOffsetAlignment);
   }
 }
 
-static VmaVulkanFunctions getVulkanFunctions() {
-  VmaVulkanFunctions vmaVulkanFunctions{};
-  vmaVulkanFunctions.vkAllocateMemory = vkAllocateMemory;
-  vmaVulkanFunctions.vkBindBufferMemory = vkBindBufferMemory;
-  vmaVulkanFunctions.vkBindImageMemory = vkBindImageMemory;
-  vmaVulkanFunctions.vkCreateBuffer = vkCreateBuffer;
-  vmaVulkanFunctions.vkCreateImage = vkCreateImage;
-  vmaVulkanFunctions.vkDestroyBuffer = vkDestroyBuffer;
-  vmaVulkanFunctions.vkDestroyImage = vkDestroyImage;
-  vmaVulkanFunctions.vkFlushMappedMemoryRanges = vkFlushMappedMemoryRanges;
-  vmaVulkanFunctions.vkFreeMemory = vkFreeMemory;
-  vmaVulkanFunctions.vkGetBufferMemoryRequirements =
-      vkGetBufferMemoryRequirements;
-  vmaVulkanFunctions.vkGetImageMemoryRequirements =
-      vkGetImageMemoryRequirements;
-  vmaVulkanFunctions.vkGetPhysicalDeviceMemoryProperties =
-      vkGetPhysicalDeviceMemoryProperties;
-  vmaVulkanFunctions.vkGetPhysicalDeviceProperties =
-      vkGetPhysicalDeviceProperties;
-  vmaVulkanFunctions.vkInvalidateMappedMemoryRanges =
-      vkInvalidateMappedMemoryRanges;
-  vmaVulkanFunctions.vkMapMemory = vkMapMemory;
-  vmaVulkanFunctions.vkUnmapMemory = vkUnmapMemory;
-  vmaVulkanFunctions.vkCmdCopyBuffer = vkCmdCopyBuffer;
-  vmaVulkanFunctions.vkGetBufferMemoryRequirements2KHR =
-      vkGetBufferMemoryRequirements2;
-  vmaVulkanFunctions.vkGetImageMemoryRequirements2KHR =
-      vkGetImageMemoryRequirements2;
-  return vmaVulkanFunctions;
-}
-
 void Device::createAllocator() {
-  auto functions = getVulkanFunctions();
+  VmaVulkanFunctions functions{};
+  functions.vkGetInstanceProcAddr = vkGetInstanceProcAddr;
+  functions.vkGetDeviceProcAddr = vkGetDeviceProcAddr;
   VmaAllocatorCreateInfo ci{};
   ci.instance = instance;
   ci.physicalDevice = physicalDevice;
   ci.device = device;
-  ci.vulkanApiVersion = VK_API_VERSION_1_2;
+  ci.vulkanApiVersion = VK_API_VERSION_1_3;
   ci.pVulkanFunctions = &functions;
   if (rayTracingSupported) {
     ci.flags |= VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT;

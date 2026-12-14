@@ -59,7 +59,6 @@ Ptr<gpu::Buffer> uploadStorageBuffer(const Buffer &data) {
   copyPass->uploadBuffer(src, dst, true);
   commandBuffer->endCopyPass(copyPass);
   device->submitCommandBuffer(commandBuffer);
-  device->waitForGpuIdle();
 
   return buffer;
 }
@@ -219,7 +218,6 @@ Ptr<RaytracingAccelerationStructure> createBottomLevelAccelerationStructure(
                                               scratch, 0, flags);
   commandBuffer->endRayTracingPass(pass);
   device->submitCommandBuffer(commandBuffer);
-  device->waitForGpuIdle();
 
   return makePtr<RaytracingAccelerationStructure>(accelerationStructure);
 }
@@ -269,7 +267,6 @@ Ptr<RaytracingAccelerationStructure> createTopLevelAccelerationStructure(
       static_cast<UInt32>(instances.size()), scratch, 0, flags);
   commandBuffer->endRayTracingPass(pass);
   device->submitCommandBuffer(commandBuffer);
-  device->waitForGpuIdle();
 
   return makePtr<RaytracingAccelerationStructure>(accelerationStructure);
 }
@@ -307,7 +304,6 @@ bool dispatchRays(const RaytracingPipeline &pipeline,
                      info.width, info.height, info.depth);
   commandBuffer->endRayTracingPass(pass);
   device->submitCommandBuffer(commandBuffer);
-  device->waitForGpuIdle();
   return true;
 }
 } // namespace sinen

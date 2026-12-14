@@ -19,6 +19,7 @@ public:
     UInt32 numStorageBuffers;
     UInt32 numStorageTextures;
     UInt32 numUniformBuffers;
+    UInt32 vertexInputMask = ~0u;
   };
   virtual ~Shader() = default;
   const CreateInfo &getCreateInfo() const { return createInfo; }

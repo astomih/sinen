@@ -7,6 +7,7 @@
 #include "vma.hpp"
 
 #include <SDL3/SDL_video.h>
+#include <deque>
 
 namespace sinen::gpu::vulkan {
 class Texture;
@@ -16,7 +17,7 @@ public:
   explicit Device(const CreateInfo &createInfo);
   ~Device() override;
 
-  void claimWindow(void *window) override;
+  bool claimWindow(void *window) override;
   Ptr<gpu::Buffer> createBuffer(const Buffer::CreateInfo &createInfo) override;
   Ptr<gpu::Texture>
   createTexture(const Texture::CreateInfo &createInfo) override;
@@ -52,6 +53,8 @@ public:
   Ptr<gpu::Texture>
   acquireSwapchainTexture(Ptr<gpu::CommandBuffer> commandBuffer) override;
   gpu::TextureFormat getSwapchainFormat() const override;
+  void beginFrame() override;
+  void endFrame() override;
   void waitForGpuIdle() override;
   void releaseResources() override;
   String getDriver() const override;
@@ -66,6 +69,7 @@ public:
   uint32_t getQueueFamilyIndex() const { return queueFamilyIndex; }
   VmaAllocator getVmaAllocator() const { return vmaAllocator; }
   VkCommandPool getCommandPool() const { return commandPool; }
+  VkDeviceSize getUniformAlignment() const { return uniformAlignment; }
   VkDeviceSize getUniformRange() const { return uniformRange; }
   const VkPhysicalDeviceRayTracingPipelinePropertiesKHR &
   getRayTracingPipelineProperties() const {
@@ -96,7 +100,7 @@ private:
   void createSwapchain();
   void destroySwapchain();
   void recreateSwapchain();
-  void createDefaultResources();
+  bool createDefaultResources();
   void disableRayTracing(const char *reason);
   void markDeviceLost(const char *context);
 
@@ -122,9 +126,25 @@ private:
   std::vector<VkImageView> swapchainImageViews;
   std::vector<Ptr<Texture>> swapchainTextures;
 
-  VkFence acquireFence = VK_NULL_HANDLE;
-  VkSemaphore imageAvailableSemaphore = VK_NULL_HANDLE;
-  VkSemaphore renderFinishedSemaphore = VK_NULL_HANDLE;
+  VkPhysicalDeviceFeatures enabledFeatures{};
+  VkBool32 maintenance4 = VK_FALSE;
+  VkPipelineCache pipelineCache = VK_NULL_HANDLE;
+  VkDeviceSize uniformAlignment = 1;
+
+  // One timeline covers all submissions to the graphics/compute queue.
+  struct Submission {
+    uint64_t serial;
+    Ptr<CommandBuffer> commands;
+  };
+  VkSemaphore timeline = VK_NULL_HANDLE;
+  uint64_t submitted = 0;
+  std::deque<Submission> pending;
+  std::vector<Ptr<CommandBuffer>> available;
+  std::array<uint64_t, 2> frames{};
+  size_t frameIndex = 0;
+  std::vector<VkSemaphore> renderFinished;
+  friend class TransferBuffer;
+  bool reclaim(uint64_t waitUntil = 0);
 
   Ptr<gpu::Sampler> defaultSamplerObject = nullptr;
   VkSampler defaultSampler = VK_NULL_HANDLE;
@@ -132,6 +152,7 @@ private:
   VkImageView defaultTextureView = VK_NULL_HANDLE;
 
   VkDeviceSize uniformRange = 4096;
+  VkDeviceSize storageAlignment = 1;
   bool rayTracingSupported = false;
   bool rayQuerySupported = false;
   VkPhysicalDeviceRayTracingPipelinePropertiesKHR

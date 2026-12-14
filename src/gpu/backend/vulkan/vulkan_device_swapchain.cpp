@@ -19,6 +19,9 @@ VkExtent2D getDrawableExtent(SDL_Window *window) {
 } // namespace
 
 void Device::destroySwapchain() {
+  for (auto semaphore : renderFinished)
+    vkDestroySemaphore(device, semaphore, nullptr);
+  renderFinished.clear();
   swapchainTextures.clear();
   for (auto view : swapchainImageViews) {
     vkDestroyImageView(device, view, nullptr);
@@ -96,6 +99,14 @@ void Device::createSwapchain() {
       chosen = f;
     }
   }
+  if (chosen.format == VK_FORMAT_UNDEFINED)
+    chosen.format = VK_FORMAT_B8G8R8A8_UNORM;
+  if (chosen.format != VK_FORMAT_B8G8R8A8_UNORM &&
+      chosen.format != VK_FORMAT_R8G8B8A8_UNORM) {
+    SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                 "Vulkan: no supported RGBA8 or BGRA8 swapchain format");
+    return;
+  }
   swapchainVkFormat = chosen.format;
 
   uint32_t presentModeCount = 0;
@@ -154,11 +165,19 @@ void Device::createSwapchain() {
   ci.imageColorSpace = chosen.colorSpace;
   ci.imageExtent = swapchainExtent;
   ci.imageArrayLayers = 1;
-  ci.imageUsage =
-      VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+  ci.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
+                  (caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_DST_BIT);
   ci.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
   ci.preTransform = caps.currentTransform;
-  ci.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+  for (const auto alpha :
+       {VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR, VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR,
+        VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR,
+        VK_COMPOSITE_ALPHA_POST_MULTIPLIED_BIT_KHR}) {
+    if (caps.supportedCompositeAlpha & alpha) {
+      ci.compositeAlpha = alpha;
+      break;
+    }
+  }
   ci.presentMode = presentMode;
   ci.clipped = VK_TRUE;
 
@@ -176,15 +195,34 @@ void Device::createSwapchain() {
   }
 
   uint32_t actualCount = 0;
-  vkGetSwapchainImagesKHR(device, swapchain, &actualCount, nullptr);
+  if (vkGetSwapchainImagesKHR(device, swapchain, &actualCount, nullptr) !=
+          VK_SUCCESS ||
+      !actualCount) {
+    destroySwapchain();
+    return;
+  }
   swapchainImages.resize(actualCount);
-  vkGetSwapchainImagesKHR(device, swapchain, &actualCount,
-                          swapchainImages.data());
+  if (vkGetSwapchainImagesKHR(device, swapchain, &actualCount,
+                              swapchainImages.data()) != VK_SUCCESS) {
+    destroySwapchain();
+    return;
+  }
 
   swapchainImageViews.resize(actualCount);
   swapchainTextures.resize(actualCount);
+  renderFinished.resize(actualCount);
 
   for (uint32_t i = 0; i < actualCount; ++i) {
+    // Presentation releases its binary semaphore when this image is acquired
+    // again.
+    VkSemaphoreCreateInfo semaphore{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+    if (vkCreateSemaphore(device, &semaphore, nullptr, &renderFinished[i]) !=
+        VK_SUCCESS) {
+      SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                   "Vulkan: presentation semaphore creation failed");
+      destroySwapchain();
+      return;
+    }
     VkImageViewCreateInfo viewCI{};
     viewCI.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
     viewCI.image = swapchainImages[i];
@@ -204,8 +242,7 @@ void Device::createSwapchain() {
       destroySwapchain();
       return;
     }
-    setDebugName(VK_OBJECT_TYPE_IMAGE_VIEW,
-                 (uint64_t)swapchainImageViews[i],
+    setDebugName(VK_OBJECT_TYPE_IMAGE_VIEW, (uint64_t)swapchainImageViews[i],
                  "Vulkan swapchain image view");
 
     gpu::Texture::CreateInfo tCI{};

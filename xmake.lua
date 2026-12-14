@@ -509,18 +509,6 @@ local function lua_module(name, files)
 	target_end()
 end
 
-target("sinen_plugin_fps_collision")
-set_kind("shared")
-common()
-set_filename(windows and "fps_collision.dll" or "fps_collision.so")
-add_files("game/fps/plugin/plugin.cpp")
-add_deps("sinen_core")
-link_vendor()
-after_build(function(target)
-	os.cp(target:targetfile(), path.join(root, "game/fps"))
-end)
-target_end()
-
 if has_config("sinen_cpp_tests") then
 	if windows then
 		lua_module("sinen_test_native_module", { "tests/cpp/native_module_fixture.cpp" })
@@ -552,7 +540,6 @@ if has_config("sinen_cpp_tests") then
 			)
 		elseif name == "sinen_engine_binding_tests" and windows then
 			add_defines('SINEN_TEST_FPS_DIR="' .. path.join(root, "game/fps"):gsub("\\", "/") .. '"')
-			add_deps("sinen_plugin_fps_collision")
 		elseif name == "sinen_luau_binding_tests" and windows then
 			add_defines(
 				'SINEN_TEST_NATIVE_MODULE_PATH="'
@@ -568,8 +555,7 @@ if has_config("sinen_cpp_tests") then
 			add_deps(
 				"sinen_test_native_module",
 				"sinen_test_shared_binding_consumer",
-				"sinen_test_failing_native_module",
-				"sinen_plugin_fps_collision"
+				"sinen_test_failing_native_module"
 			)
 		end
 		set_rundir(output)

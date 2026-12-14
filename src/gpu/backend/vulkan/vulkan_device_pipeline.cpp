@@ -87,87 +87,6 @@ accelerationStructureBindings(uint32_t count, VkShaderStageFlags stages) {
   return bindings;
 }
 
-VkRenderPass
-createCompatibleRenderPass(VkDevice device,
-                           const GraphicsPipeline::CreateInfo &createInfo) {
-  std::vector<VkAttachmentDescription> attachments;
-  std::vector<VkAttachmentReference> colorRefs;
-  attachments.reserve(createInfo.targetInfo.colorTargetDescriptions.size() + 1);
-  colorRefs.reserve(createInfo.targetInfo.colorTargetDescriptions.size());
-
-  for (const auto &target : createInfo.targetInfo.colorTargetDescriptions) {
-    VkAttachmentDescription attachment{};
-    attachment.format = convert::textureFormatFrom(target.format);
-    attachment.samples =
-        convert::sampleCountFrom(createInfo.multiSampleState.sampleCount);
-    attachment.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
-    attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-    attachment.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
-    attachment.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-    attachment.initialLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-    attachment.finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-    attachments.push_back(attachment);
-
-    VkAttachmentReference ref{};
-    ref.attachment = static_cast<uint32_t>(attachments.size() - 1);
-    ref.layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-    colorRefs.push_back(ref);
-  }
-
-  VkAttachmentReference depthRef{};
-  VkAttachmentReference *depthRefPtr = nullptr;
-  if (createInfo.targetInfo.hasDepthStencilTarget) {
-    VkAttachmentDescription attachment{};
-    attachment.format = convert::textureFormatFrom(
-        createInfo.targetInfo.depthStencilTargetFormat);
-    attachment.samples =
-        convert::sampleCountFrom(createInfo.multiSampleState.sampleCount);
-    attachment.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
-    attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-    attachment.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
-    attachment.stencilStoreOp = VK_ATTACHMENT_STORE_OP_STORE;
-    attachment.initialLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
-    attachment.finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
-    attachments.push_back(attachment);
-
-    depthRef.attachment = static_cast<uint32_t>(attachments.size() - 1);
-    depthRef.layout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
-    depthRefPtr = &depthRef;
-  }
-
-  VkSubpassDescription subpass{};
-  subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
-  subpass.colorAttachmentCount = static_cast<uint32_t>(colorRefs.size());
-  subpass.pColorAttachments = colorRefs.data();
-  subpass.pDepthStencilAttachment = depthRefPtr;
-
-  VkSubpassDependency dependency{};
-  dependency.srcSubpass = VK_SUBPASS_EXTERNAL;
-  dependency.dstSubpass = 0;
-  dependency.srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
-                            VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT |
-                            VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
-  dependency.dstStageMask = dependency.srcStageMask;
-  dependency.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT |
-                             VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
-
-  VkRenderPassCreateInfo ci{};
-  ci.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
-  ci.attachmentCount = static_cast<uint32_t>(attachments.size());
-  ci.pAttachments = attachments.data();
-  ci.subpassCount = 1;
-  ci.pSubpasses = &subpass;
-  ci.dependencyCount = 1;
-  ci.pDependencies = &dependency;
-
-  VkRenderPass renderPass = VK_NULL_HANDLE;
-  if (vkCreateRenderPass(device, &ci, nullptr, &renderPass) != VK_SUCCESS) {
-    SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                 "Vulkan: vkCreateRenderPass (pipeline) failed");
-    return VK_NULL_HANDLE;
-  }
-  return renderPass;
-}
 } // namespace
 
 Ptr<gpu::GraphicsPipeline>
@@ -280,6 +199,9 @@ Device::createGraphicsPipeline(const GraphicsPipeline::CreateInfo &createInfo) {
   std::vector<VkVertexInputAttributeDescription> attrDescs;
   attrDescs.reserve(createInfo.vertexInputState.vertexAttributes.size());
   for (auto &attr : createInfo.vertexInputState.vertexAttributes) {
+    if (attr.location < 32 &&
+        !(vs->getCreateInfo().vertexInputMask & (1u << attr.location)))
+      continue;
     VkVertexInputAttributeDescription a{};
     a.location = attr.location;
     a.binding = attr.bufferSlot;
@@ -376,19 +298,19 @@ Device::createGraphicsPipeline(const GraphicsPipeline::CreateInfo &createInfo) {
   dynamic.dynamicStateCount = static_cast<uint32_t>(dynamicStates.size());
   dynamic.pDynamicStates = dynamicStates.data();
 
-  VkRenderPass renderPass = createCompatibleRenderPass(device, createInfo);
-  if (renderPass == VK_NULL_HANDLE) {
-    vkDestroyPipelineLayout(device, pipelineLayout, nullptr);
-    if (accelerationStructureSetLayout)
-      vkDestroyDescriptorSetLayout(device, accelerationStructureSetLayout,
-                                   nullptr);
-    if (emptySetLayout)
-      vkDestroyDescriptorSetLayout(device, emptySetLayout, nullptr);
-    vkDestroyDescriptorSetLayout(device, fragmentUniformSetLayout, nullptr);
-    vkDestroyDescriptorSetLayout(device, fragmentSamplerSetLayout, nullptr);
-    vkDestroyDescriptorSetLayout(device, vertexUniformSetLayout, nullptr);
-    vkDestroyDescriptorSetLayout(device, vertexSamplerSetLayout, nullptr);
-    return nullptr;
+  std::vector<VkFormat> colorFormats;
+  for (const auto &target : createInfo.targetInfo.colorTargetDescriptions)
+    colorFormats.push_back(convert::textureFormatFrom(target.format));
+  VkPipelineRenderingCreateInfo rendering{
+      VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
+  rendering.colorAttachmentCount = static_cast<uint32_t>(colorFormats.size());
+  rendering.pColorAttachmentFormats = colorFormats.data();
+  if (createInfo.targetInfo.hasDepthStencilTarget) {
+    const auto format = convert::textureFormatFrom(
+        createInfo.targetInfo.depthStencilTargetFormat);
+    rendering.depthAttachmentFormat = format;
+    if (convert::aspectMaskFrom(format) & VK_IMAGE_ASPECT_STENCIL_BIT)
+      rendering.stencilAttachmentFormat = format;
   }
 
   VkGraphicsPipelineCreateInfo pipelineCI{};
@@ -405,15 +327,13 @@ Device::createGraphicsPipeline(const GraphicsPipeline::CreateInfo &createInfo) {
   pipelineCI.pColorBlendState = &colorBlend;
   pipelineCI.pDynamicState = &dynamic;
   pipelineCI.layout = pipelineLayout;
-  pipelineCI.renderPass = renderPass;
-  pipelineCI.subpass = 0;
+  pipelineCI.pNext = &rendering;
 
   VkPipeline pipeline = VK_NULL_HANDLE;
-  if (vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &pipelineCI, nullptr,
+  if (vkCreateGraphicsPipelines(device, pipelineCache, 1, &pipelineCI, nullptr,
                                 &pipeline) != VK_SUCCESS) {
     SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
                  "Vulkan: vkCreateGraphicsPipelines failed");
-    vkDestroyRenderPass(device, renderPass, nullptr);
     vkDestroyPipelineLayout(device, pipelineLayout, nullptr);
     if (accelerationStructureSetLayout)
       vkDestroyDescriptorSetLayout(device, accelerationStructureSetLayout,
@@ -440,7 +360,7 @@ Device::createGraphicsPipeline(const GraphicsPipeline::CreateInfo &createInfo) {
   layoutInfo.fragmentSamplerBindingCount = fragmentSamplerCount;
 
   return makePtr<GraphicsPipeline>(createInfo.allocator, createInfo, *this,
-                                   pipeline, renderPass, layoutInfo);
+                                   pipeline, layoutInfo);
 }
 
 Ptr<gpu::ComputePipeline>
@@ -473,8 +393,7 @@ Device::createComputePipeline(const ComputePipeline::CreateInfo &createInfo) {
         "compute ray query acceleration structures");
   }
   if (!emptySetLayout || !storageSetLayout || !uniformSetLayout ||
-      (rayQuerySupported &&
-       accelerationStructureSetLayout == VK_NULL_HANDLE)) {
+      (rayQuerySupported && accelerationStructureSetLayout == VK_NULL_HANDLE)) {
     if (accelerationStructureSetLayout)
       vkDestroyDescriptorSetLayout(device, accelerationStructureSetLayout,
                                    nullptr);
@@ -531,7 +450,7 @@ Device::createComputePipeline(const ComputePipeline::CreateInfo &createInfo) {
   pipelineCI.layout = pipelineLayout;
 
   VkPipeline pipeline = VK_NULL_HANDLE;
-  if (vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &pipelineCI, nullptr,
+  if (vkCreateComputePipelines(device, pipelineCache, 1, &pipelineCI, nullptr,
                                &pipeline) != VK_SUCCESS) {
     SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
                  "Vulkan: vkCreateComputePipelines failed");

@@ -77,6 +77,22 @@ std::optional<SpirvShaderInfo> reflectSpirv(StringView code, ShaderStage stage,
   }
 
   SpirvShaderInfo info;
+  if (stage == ShaderStage::Vertex) {
+    for (uint32_t i = 0; i < entry->input_variable_count; ++i) {
+      const auto &input = *entry->input_variables[i];
+      if (input.built_in >= 0)
+        continue;
+      // Preserve the full declaration for compound inputs that can occupy
+      // multiple locations. Sinen's standard vertex streams use 32-bit vectors.
+      if (input.member_count || input.array.dims_count ||
+          input.numeric.matrix.column_count ||
+          input.numeric.scalar.width > 32 || input.location >= 32) {
+        info.vertexInputMask = ~0u;
+        break;
+      }
+      info.vertexInputMask |= 1u << input.location;
+    }
+  }
   uint32_t version = 0;
   std::memcpy(&version, code.data() + sizeof(uint32_t), sizeof(version));
   if (version == 0x00010300)

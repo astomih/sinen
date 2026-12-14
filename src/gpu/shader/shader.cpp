@@ -73,6 +73,7 @@ void Shader::createModule(Data &data, Array<char> code, SpirvShaderInfo info) {
       .numStorageBuffers = info.numStorageBuffers,
       .numStorageTextures = info.numStorageTextures,
       .numUniformBuffers = info.numUniformBuffers,
+      .vertexInputMask = info.vertexInputMask,
   };
   data.shader = device->createShader(createInfo);
   if (data.shader) {

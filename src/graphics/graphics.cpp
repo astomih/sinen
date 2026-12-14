@@ -23,6 +23,7 @@
 #include <cmath>
 #include <cstring>
 #include <optional>
+#include <span>
 #include <vector>
 
 namespace sinen {
@@ -54,9 +55,7 @@ static Ptr<RenderPass> activeHighLevelPass;
 static UInt64 renderFrameId = 0;
 static bool isRenderFrameActive = false;
 static Allocator *graphicsAllocator = nullptr;
-static bool isFrameStarted = true;
 static bool isPrevDepthEnabled = true;
-static bool isChangedRenderTarget = false;
 static bool mainTargetInitialized = false;
 static bool currentTargetInitialized = false;
 static Array<gpu::ColorTargetInfo> colorTargets = Array<gpu::ColorTargetInfo>();
@@ -226,7 +225,12 @@ bool Graphics::initialize(GPUBackendAPI api, Allocator *allocator) {
   }
 
   auto *window = WindowNative::getWindow();
-  device->claimWindow(window);
+  if (!device->claimWindow(window)) {
+    Log::error("Failed to initialize Vulkan 1.3");
+    device.reset();
+    backend.reset();
+    return false;
+  }
   BuiltinShader::initialize();
 
   // Create depth stencil target
@@ -331,9 +335,7 @@ static void releaseBackendResources() {
   device.reset();
   backend.reset();
   graphicsAllocator = nullptr;
-  isFrameStarted = true;
   isPrevDepthEnabled = true;
-  isChangedRenderTarget = false;
   isRenderFrameActive = false;
   mainTargetInitialized = false;
   currentTargetInitialized = false;
@@ -382,10 +384,12 @@ void Graphics::render() {
 
   auto commandBuffer = device->acquireCommandBuffer({GlobalAllocator::get()});
   if (commandBuffer == nullptr) {
+    device->endFrame();
     return;
   }
   auto swapchainTexture = device->acquireSwapchainTexture(commandBuffer);
   if (swapchainTexture == nullptr) {
+    device->endFrame();
     return;
   }
   mainCommandBuffer = commandBuffer;
@@ -423,7 +427,6 @@ void Graphics::render() {
   activeHighLevelPass.reset();
   mainTargetInitialized = false;
   currentTargetInitialized = false;
-  isFrameStarted = true;
   currentGraphicsPass = GraphicsPass::TwoD;
   currentCamera2D = std::nullopt;
   currentCamera3D = std::nullopt;
@@ -476,6 +479,8 @@ void Graphics::render() {
   {
     ZoneScopedN("GPU submit");
     device->submitCommandBuffer(commandBuffer);
+    currentCommandBuffer.reset();
+    mainCommandBuffer.reset();
   }
   {
     ZoneScopedN("GPU end frame");
@@ -560,8 +565,8 @@ bindCurrentTextureSamplers(const Ptr<gpu::RenderPass> &renderPass,
     if (!binding.second || !binding.second->getRaw()) {
       continue;
     }
-    renderPass->bindFragmentSampler(
-        binding.first, {textureSampler, binding.second->getRaw()});
+    renderPass->bindFragmentSampler(binding.first,
+                                    {textureSampler, binding.second->getRaw()});
   }
 }
 
@@ -582,7 +587,8 @@ bindCurrentAccelerationStructures(const Ptr<gpu::RenderPass> &renderPass) {
   renderPass->bindAccelerationStructures(0, accelerationStructures);
 }
 
-static void drawBase2D(const Array<Transform2D> &transforms, const Model &model,
+static void drawBase2D(std::span<const Transform2D> transforms,
+                       const Model &model,
                        const Ptr<gpu::Sampler> &textureSampler = sampler) {
   assert(currentPipeline.has_value());
   if (!isPipelineReadyForDraw() || !isModelReadyForDraw(model)) {
@@ -591,7 +597,6 @@ static void drawBase2D(const Array<Transform2D> &transforms, const Model &model,
   }
   auto vertexBufferBindings = Array<gpu::BufferBinding>{};
   auto indexBufferBinding = gpu::BufferBinding{};
-  auto textureSamplers = Array<gpu::TextureSamplerBinding>{};
   const Camera2D windowCamera(Window::size());
   const Camera2D *camera2D =
       currentCamera2D.has_value() ? &currentCamera2D.value() : &windowCamera;
@@ -618,6 +623,7 @@ static void drawBase2D(const Array<Transform2D> &transforms, const Model &model,
   viewproj[1][1] = 2.f / Window::size().y;
   wvp = viewproj * wvp;
   if (transforms.size() > 1) {
+    instanceData.reserve(transforms.size());
     for (auto &i : transforms) {
       Transform transform;
       const auto instancePos =
@@ -638,43 +644,14 @@ static void drawBase2D(const Array<Transform2D> &transforms, const Model &model,
     instanceBufferInfo.allocator = GlobalAllocator::get();
     instanceBufferInfo.size = instanceSize;
     instanceBufferInfo.usage = gpu::BufferUsage::Vertex;
-    instanceBuffer = device->createBuffer(instanceBufferInfo);
-
-    gpu::TransferBuffer::CreateInfo transferInfo{};
-    transferInfo.allocator = GlobalAllocator::get();
-    transferInfo.size = instanceSize;
-    transferInfo.usage = gpu::TransferBufferUsage::Upload;
-    auto transferBuffer = device->createTransferBuffer(transferInfo);
-    bool uploaded = false;
-    if (instanceBuffer && transferBuffer) {
-      if (auto *mapped = transferBuffer->map(false)) {
-        memcpy(mapped, instanceData.data(), instanceSize);
-        uploaded = true;
-      }
-      transferBuffer->unmap();
-
-      auto uploadCommandBuffer =
-          uploaded ? device->acquireCommandBuffer({GlobalAllocator::get()})
-                   : nullptr;
-      if (uploaded && uploadCommandBuffer) {
-        auto copyPass = uploadCommandBuffer->beginCopyPass();
-        gpu::BufferTransferInfo src{};
-        src.transferBuffer = transferBuffer;
-        gpu::BufferRegion dst{};
-        dst.buffer = instanceBuffer;
-        dst.size = instanceSize;
-        copyPass->uploadBuffer(src, dst, false);
-        uploadCommandBuffer->endCopyPass(copyPass);
-        device->submitCommandBuffer(uploadCommandBuffer);
-      } else {
-        uploaded = false;
-      }
-    }
-    if (!uploaded) {
-      instanceBuffer.reset();
-      instanceData.clear();
+    instanceBuffer = currentCommandBuffer->createTransientBuffer(
+        instanceBufferInfo, instanceData.data());
+    if (!instanceBuffer) {
+      clearCurrentDrawState();
+      return;
     }
   }
+
   prepareRenderPassFrame();
   SDL_assert(currentRenderPass);
 
@@ -771,6 +748,7 @@ static void drawBase3D(const Array<Transform> transforms, const Model &model) {
     wvp = viewproj * transforms[0].getWorldMatrix();
   }
   if (transforms.size() > 1) {
+    instanceData.reserve(transforms.size());
     for (auto &i : transforms) {
       instanceData.push_back(i.getWorldMatrix());
     }
@@ -787,39 +765,11 @@ static void drawBase3D(const Array<Transform> transforms, const Model &model) {
     instanceBufferInfo.allocator = GlobalAllocator::get();
     instanceBufferInfo.size = instanceSize;
     instanceBufferInfo.usage = gpu::BufferUsage::Vertex;
-    instanceBuffer = device->createBuffer(instanceBufferInfo);
-    Ptr<gpu::TransferBuffer> transferBuffer;
-    {
-      gpu::TransferBuffer::CreateInfo info{};
-      info.allocator = GlobalAllocator::get();
-      info.size = instanceSize;
-      info.usage = gpu::TransferBufferUsage::Upload;
-      transferBuffer = device->createTransferBuffer(info);
-      auto *pMapped = transferBuffer->map(false);
-      if (pMapped) {
-        memcpy(pMapped, instanceData.data(), instanceSize);
-      }
-      transferBuffer->unmap();
-    }
-    {
-      gpu::CommandBuffer::CreateInfo info{};
-      info.allocator = GlobalAllocator::get();
-      auto commandBuffer = device->acquireCommandBuffer(info);
-      {
-        auto copyPass = commandBuffer->beginCopyPass();
-        {
-          gpu::BufferTransferInfo src{};
-          src.offset = 0;
-          src.transferBuffer = transferBuffer;
-          gpu::BufferRegion dst{};
-          dst.offset = 0;
-          dst.size = instanceSize;
-          dst.buffer = instanceBuffer;
-          copyPass->uploadBuffer(src, dst, false);
-        }
-        commandBuffer->endCopyPass(copyPass);
-      }
-      device->submitCommandBuffer(commandBuffer);
+    instanceBuffer = currentCommandBuffer->createTransientBuffer(
+        instanceBufferInfo, instanceData.data());
+    if (!instanceBuffer) {
+      clearCurrentDrawState();
+      return;
     }
   }
 
@@ -876,7 +826,7 @@ void Graphics::drawRect(const Rect &rect, const Color &color, float angle) {
     currentPipeline = customPipeline.value();
   else
     currentPipeline = BuiltinPipeline::getRect2D();
-  Array<Transform2D> transforms(1, {rect.center(), angle, rect.size()});
+  const Transform2D transforms[] = {{rect.center(), angle, rect.size()}};
   currentCommandBuffer->pushFragmentUniformData(1, &color, sizeof(Color));
   drawBase2D(transforms, sprite);
 }
@@ -903,7 +853,7 @@ void Graphics::drawImage(const Ptr<Texture> &texture, const Rect &rect,
     currentPipeline = customPipeline.value();
   else
     currentPipeline = BuiltinPipeline::getDefault2D();
-  Array<Transform2D> transforms(1, {rect.center(), angle, rect.size()});
+  const Transform2D transforms[] = {{rect.center(), angle, rect.size()}};
   setTexture(0, texture);
   drawBase2D(transforms, sprite);
 }
@@ -912,7 +862,7 @@ void Graphics::drawOverlayImage(const Ptr<Texture> &texture, const Rect &rect) {
     return;
   }
   currentPipeline = BuiltinPipeline::getDefault2D();
-  Array<Transform2D> transforms(1, {rect.center(), 0.0f, rect.size()});
+  const Transform2D transforms[] = {{rect.center(), 0.0f, rect.size()}};
   setTexture(0, texture);
   drawBase2D(transforms, sprite);
 }
@@ -981,8 +931,8 @@ void Graphics::drawText(StringView text, const TextStyle &style,
       break;
     }
   }
-  Array<Transform2D> transforms(1,
-                                {textPosition, transform.angle, Vec2(scale)});
+  const Transform2D transforms[] = {
+      {textPosition, transform.angle, Vec2(scale)}};
   setTexture(0, textData.texture);
   const Vec2 atlasSize = textData.texture->size();
   const FontFragmentParams params{
@@ -1104,7 +1054,7 @@ void Graphics::drawTexts(const Array<TextBatchItem> &items,
       style.color,
       Vec4(atlasSize.x, atlasSize.y, textData.distanceFieldRange, 0.0f)};
   currentCommandBuffer->pushFragmentUniformData(1, &params, sizeof(params));
-  Array<Transform2D> transforms(1, {Vec2(0.0f), 0.0f, Vec2(scale)});
+  const Transform2D transforms[] = {{Vec2(0.0f), 0.0f, Vec2(scale)}};
   drawBase2D(transforms, model, fontSampler);
 }
 void Graphics::drawCubemap(const Ptr<Texture> &cubemap) {
@@ -1194,18 +1144,11 @@ void Graphics::drawModelInstanced(const Model &model,
 }
 
 static void beginRenderPass(bool depthEnabled, gpu::LoadOp loadOp) {
-  colorTargets[0].loadOp = loadOp;
-  currentColorTargets = colorTargets;
-
-  if (depthEnabled) {
-    currentDepthStencilInfo = depthStencilInfo;
-    currentRenderPass = currentCommandBuffer->beginRenderPass(
-        currentColorTargets, currentDepthStencilInfo);
-  } else {
-    currentRenderPass =
-        currentCommandBuffer->beginRenderPass(currentColorTargets, {});
-  }
-
+  currentColorTargets[0].loadOp = loadOp;
+  currentRenderPass = currentCommandBuffer->beginRenderPass(
+      currentColorTargets,
+      depthEnabled ? currentDepthStencilInfo : gpu::DepthStencilTargetInfo{},
+      clearColor.r, clearColor.g, clearColor.b, clearColor.a);
   setFullWindowViewport(currentRenderPass);
   currentTargetInitialized = true;
   if (currentCommandBuffer == mainCommandBuffer) {
@@ -1268,36 +1211,13 @@ static void prepareRenderPassFrame() {
   const bool depthEnabled =
       featureFlags.test(GraphicsPipeline::FeatureFlag::DepthTest) ||
       featureFlags.test(GraphicsPipeline::FeatureFlag::DepthWrite);
-  if (isChangedRenderTarget) {
-    isChangedRenderTarget = false;
-    isPrevDepthEnabled = depthEnabled;
-    isFrameStarted = false;
+  if (currentRenderPass && isPrevDepthEnabled == depthEnabled)
     return;
-  }
-
-  const bool hasActivePass = (currentRenderPass != nullptr);
-  const bool depthChanged = (isPrevDepthEnabled != depthEnabled);
-
-  const bool needBegin = isFrameStarted || !hasActivePass || depthChanged;
-  if (!needBegin) {
-    isPrevDepthEnabled = depthEnabled;
-    isFrameStarted = false;
-    return;
-  }
-
-  if ((hasActivePass && depthChanged && !isFrameStarted) ||
-      isChangedRenderTarget) {
+  if (currentRenderPass)
     currentCommandBuffer->endRenderPass(currentRenderPass);
-    isChangedRenderTarget = false;
-  }
-
-  const gpu::LoadOp loadOp =
-      currentTargetInitialized ? gpu::LoadOp::Load : gpu::LoadOp::Clear;
-
-  beginRenderPass(depthEnabled, loadOp);
-
+  beginRenderPass(depthEnabled, currentTargetInitialized ? gpu::LoadOp::Load
+                                                         : gpu::LoadOp::Clear);
   isPrevDepthEnabled = depthEnabled;
-  isFrameStarted = false;
 }
 
 void setupShapes() {
@@ -1320,7 +1240,6 @@ void Graphics::setMSAASampleCount(UInt32 sampleCount) {
   depthTexture.reset();
 
   if (device) {
-    device->waitForGpuIdle();
     depthTexture = createDepthTexture(validRenderSize());
     depthStencilInfo.texture = depthTexture;
     BuiltinPipeline::shutdown();
@@ -1616,44 +1535,39 @@ void Graphics::beginRenderTarget(const RenderTexture &texture) {
   if (tex == currentColorTargets[0].texture) {
     return;
   }
-  isChangedRenderTarget = true;
+  closeCurrentGpuRenderPass();
+  auto commands = device->acquireCommandBuffer({GlobalAllocator::get()});
+  if (!commands)
+    return;
+  currentCommandBuffer = commands;
   currentTargetInitialized = false;
-  auto depthTex = texture.getDepthStencil();
-  currentCommandBuffer = device->acquireCommandBuffer({GlobalAllocator::get()});
-  currentColorTargets[0].loadOp = gpu::LoadOp::Clear;
   currentColorTargets[0].texture = tex;
   currentColorTargets[0].resolveTexture =
       tex != texture.getTexture() ? texture.getTexture() : nullptr;
-  currentDepthStencilInfo.texture = depthTex;
-  currentRenderPass = currentCommandBuffer->beginRenderPass(
-      currentColorTargets, currentDepthStencilInfo);
-  currentTargetInitialized = true;
-  currentRenderPass->setViewport(
-      gpu::Viewport{0, 0, (float)texture.width, (float)texture.height, 0, 1});
-  currentRenderPass->setScissor(0, 0, (float)texture.width,
-                                (float)texture.height);
+  currentDepthStencilInfo = depthStencilInfo;
+  currentDepthStencilInfo.texture = texture.getDepthStencil();
+  // The first pipeline determines whether to attach depth/stencil.
 }
 void Graphics::endRenderTarget() {
   if (!currentCommandBuffer || currentCommandBuffer == mainCommandBuffer) {
     Log::error("endRenderTarget() called without an active render target");
     return;
   }
-  if (currentRenderPass) {
-    currentCommandBuffer->endRenderPass(currentRenderPass);
-  }
-  currentRenderPass = nullptr;
+  if (!currentTargetInitialized)
+    beginRenderPass(false, gpu::LoadOp::Clear);
+  closeCurrentGpuRenderPass();
   device->submitCommandBuffer(currentCommandBuffer);
-  device->waitForGpuIdle();
   currentCommandBuffer = mainCommandBuffer;
   currentColorTargets = colorTargets;
   currentDepthStencilInfo = depthStencilInfo;
   currentTargetInitialized = mainTargetInitialized;
-  isChangedRenderTarget = false;
 }
 bool Graphics::readbackTexture(const RenderTexture &srcRenderTexture,
                                Ptr<Texture> &out) {
-  SDL_assert(srcRenderTexture.width == out->size().x &&
-             srcRenderTexture.height == out->size().y);
+  if (!out || !out->getRaw() || !srcRenderTexture.getTexture() ||
+      srcRenderTexture.width != out->size().x ||
+      srcRenderTexture.height != out->size().y)
+    return false;
   auto tex = srcRenderTexture.getTexture();
   auto outTex = out->getRaw();
   const auto srcFormat = tex->getCreateInfo().format;
@@ -1678,10 +1592,14 @@ bool Graphics::readbackTexture(const RenderTexture &srcRenderTexture,
   downloadInfo.size = static_cast<UInt32>(downloadSize);
   downloadInfo.usage = gpu::TransferBufferUsage::Download;
   auto downloadBuffer = device->createTransferBuffer(downloadInfo);
+  if (!downloadBuffer)
+    return false;
   {
     gpu::CommandBuffer::CreateInfo info{};
     info.allocator = GlobalAllocator::get();
     auto commandBuffer = device->acquireCommandBuffer(info);
+    if (!commandBuffer)
+      return false;
     {
       auto copyPass = commandBuffer->beginCopyPass();
       gpu::TextureRegion src{};
@@ -1695,7 +1613,6 @@ bool Graphics::readbackTexture(const RenderTexture &srcRenderTexture,
       commandBuffer->endCopyPass(copyPass);
     }
     device->submitCommandBuffer(commandBuffer);
-    device->waitForGpuIdle();
   }
 
   auto *mapped = static_cast<const UInt8 *>(downloadBuffer->map(false));
@@ -1703,33 +1620,36 @@ bool Graphics::readbackTexture(const RenderTexture &srcRenderTexture,
     Log::error("readbackTexture failed: download buffer map failed");
     return false;
   }
-  Array<UInt8> converted(EngineMemory::frame());
-  converted.resize(dataSize);
-  if (!copyTextureBytesWithFormatConversion(
-          mapped, converted.data(), width, height, srcTightBytesPerRow,
-          dstTightBytesPerRow, srcFormat, dstFormat)) {
-    downloadBuffer->unmap();
-    Log::error("readbackTexture failed: unsupported texture format conversion");
-    return false;
-  }
-  downloadBuffer->unmap();
-
   gpu::TransferBuffer::CreateInfo uploadInfo{};
   uploadInfo.allocator = GlobalAllocator::get();
   uploadInfo.size = static_cast<UInt32>(dataSize);
   uploadInfo.usage = gpu::TransferBufferUsage::Upload;
   auto uploadBuffer = device->createTransferBuffer(uploadInfo);
-  auto *uploadData = uploadBuffer->map(true);
-  if (!uploadData) {
+  auto *converted =
+      uploadBuffer ? static_cast<UInt8 *>(uploadBuffer->map(true)) : nullptr;
+  if (!converted) {
+    downloadBuffer->unmap();
     Log::error("readbackTexture failed: upload buffer map failed");
     return false;
   }
-  memcpy(uploadData, converted.data(), dataSize);
+  if (!copyTextureBytesWithFormatConversion(
+          mapped, converted, width, height, srcTightBytesPerRow,
+          dstTightBytesPerRow, srcFormat, dstFormat)) {
+    downloadBuffer->unmap();
+    uploadBuffer->unmap();
+    Log::error("readbackTexture failed: unsupported texture format conversion");
+    return false;
+  }
+  downloadBuffer->unmap();
+  out->setPixelData(converted, width, height, dstFormat,
+                    static_cast<int>(dstBytesPerPixel));
   uploadBuffer->unmap();
   {
     gpu::CommandBuffer::CreateInfo info{};
     info.allocator = GlobalAllocator::get();
     auto commandBuffer = device->acquireCommandBuffer(info);
+    if (!commandBuffer)
+      return false;
     {
       auto copyPass = commandBuffer->beginCopyPass();
       gpu::TextureTransferInfo src{};
@@ -1743,12 +1663,8 @@ bool Graphics::readbackTexture(const RenderTexture &srcRenderTexture,
       commandBuffer->endCopyPass(copyPass);
     }
     device->submitCommandBuffer(commandBuffer);
-    device->waitForGpuIdle();
   }
 
-  out->setPixelData(converted.data(), width, height, dstFormat,
-                    static_cast<int>(dstBytesPerPixel));
-  currentRenderPass = nullptr;
   return true;
 }
 void Graphics::setClearColor(const Color &color) {

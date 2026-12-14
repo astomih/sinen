@@ -1,6 +1,7 @@
 @echo off
 setlocal
 set "XMAKE_CONFIGDIR=%~dp0msvc2026-debug"
+echo %XMAKE_CONFIGDIR%
 if /i "%~1"=="-RunTests" (
   if /i "%~2"=="-TestPattern" (
     xmake test -P "%~dp0.." --output-on-failure "%~3/*"

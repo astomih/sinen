@@ -18,6 +18,11 @@ class Buffer : public gpu::Buffer {
 public:
   Buffer(const CreateInfo &createInfo, Device &device, VkBuffer buffer,
          VmaAllocation allocation, VkDeviceAddress deviceAddress = 0);
+  // Non-owning slice of a command buffer's mapped vertex/index stream.
+  Buffer(const CreateInfo &info, Device &device, VkBuffer buffer,
+         VkDeviceSize offset)
+      : gpu::Buffer(info), device(device), buffer(buffer), offset(offset) {}
+  VkDeviceSize getOffset() const { return offset; }
   ~Buffer() override;
 
   VkBuffer getNative() const { return buffer; }
@@ -28,6 +33,7 @@ private:
   VkBuffer buffer = VK_NULL_HANDLE;
   VmaAllocation allocation = VK_NULL_HANDLE;
   VkDeviceAddress deviceAddress = 0;
+  VkDeviceSize offset = 0;
 };
 
 class TransferBuffer : public gpu::TransferBuffer {
@@ -39,6 +45,7 @@ public:
   VkBuffer getNative() const { return buffer; }
   VmaAllocation getAllocation() const { return allocation; }
 
+  void markSubmitted(uint64_t value) { lastUse = value; }
   void *map(bool cycle) override;
   void unmap() override;
 
@@ -48,6 +55,7 @@ private:
   VmaAllocation allocation = VK_NULL_HANDLE;
   void *mapped = nullptr;
   bool mappedNow = false;
+  uint64_t lastUse = 0;
 };
 
 class Texture : public gpu::Texture {
@@ -155,18 +163,15 @@ public:
   };
 
   GraphicsPipeline(const CreateInfo &createInfo, Device &device,
-                   VkPipeline pipeline, VkRenderPass renderPass,
-                   const LayoutInfo &layoutInfo);
+                   VkPipeline pipeline, const LayoutInfo &layoutInfo);
   ~GraphicsPipeline() override;
 
   VkPipeline getNative() const { return pipeline; }
-  VkRenderPass getRenderPass() const { return renderPass; }
   const LayoutInfo &getLayoutInfo() const { return layoutInfo; }
 
 private:
   Device &device;
   VkPipeline pipeline = VK_NULL_HANDLE;
-  VkRenderPass renderPass = VK_NULL_HANDLE;
   LayoutInfo layoutInfo{};
 };
 

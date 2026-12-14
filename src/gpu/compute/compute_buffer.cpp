@@ -56,7 +56,6 @@ void ComputeBuffer::upload(const Buffer &data) {
   copyPass->uploadBuffer(src, dst, true);
   commandBuffer->endCopyPass(copyPass);
   device->submitCommandBuffer(commandBuffer);
-  device->waitForGpuIdle();
 }
 
 Buffer ComputeBuffer::download() const {
@@ -84,7 +83,6 @@ Buffer ComputeBuffer::download() const {
   copyPass->downloadBuffer(src, dst);
   commandBuffer->endCopyPass(copyPass);
   device->submitCommandBuffer(commandBuffer);
-  device->waitForGpuIdle();
 
   Buffer out = makeBuffer(bufferSize, BufferType::Binary);
   auto *mapped = transfer->map(false);

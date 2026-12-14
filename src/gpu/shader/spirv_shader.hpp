@@ -9,6 +9,7 @@ namespace sinen {
 
 struct SpirvShaderInfo {
   ShaderFormat format = ShaderFormat::SPIRV;
+  uint32_t vertexInputMask = 0;
   uint32_t numUniformBuffers = 0;
   uint32_t numSamplers = 0;
   uint32_t numStorageBuffers = 0;

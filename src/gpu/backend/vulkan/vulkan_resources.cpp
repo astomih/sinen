@@ -1,6 +1,7 @@
 #include "vulkan_resources.hpp"
 #include "vulkan_convert.hpp"
 #include "vulkan_device.hpp"
+#include <cstring>
 
 namespace sinen::gpu::vulkan {
 Buffer::Buffer(const CreateInfo &createInfo, Device &device, VkBuffer buffer,
@@ -9,7 +10,7 @@ Buffer::Buffer(const CreateInfo &createInfo, Device &device, VkBuffer buffer,
       allocation(allocation), deviceAddress(deviceAddress) {}
 
 Buffer::~Buffer() {
-  if (buffer != VK_NULL_HANDLE) {
+  if (allocation) {
     vmaDestroyBuffer(device.getVmaAllocator(), buffer, allocation);
   }
 }
@@ -27,19 +28,11 @@ TransferBuffer::~TransferBuffer() {
 }
 
 void *TransferBuffer::map(bool /*cycle*/) {
-  if (mapped) {
-    if (getCreateInfo().usage == gpu::TransferBufferUsage::Download) {
-      vmaInvalidateAllocation(device.getVmaAllocator(), allocation, 0,
-                              VK_WHOLE_SIZE);
-    }
-    mappedNow = true;
-    return mapped;
-  }
-  void *out = nullptr;
-  if (vmaMapMemory(device.getVmaAllocator(), allocation, &out) != VK_SUCCESS) {
+  // A host read or overwrite needs only the last submission using this
+  // allocation.
+  if (!mapped || (lastUse && !device.reclaim(lastUse)))
     return nullptr;
-  }
-  mapped = out;
+  lastUse = 0;
   if (getCreateInfo().usage == gpu::TransferBufferUsage::Download) {
     vmaInvalidateAllocation(device.getVmaAllocator(), allocation, 0,
                             VK_WHOLE_SIZE);
@@ -58,8 +51,6 @@ void TransferBuffer::unmap() {
   if (getCreateInfo().usage == gpu::TransferBufferUsage::Upload) {
     vmaFlushAllocation(device.getVmaAllocator(), allocation, 0, VK_WHOLE_SIZE);
   }
-  vmaUnmapMemory(device.getVmaAllocator(), allocation);
-  mapped = nullptr;
   mappedNow = false;
 }
 
@@ -111,17 +102,14 @@ Shader::~Shader() {
 }
 
 GraphicsPipeline::GraphicsPipeline(const CreateInfo &createInfo, Device &device,
-                                   VkPipeline pipeline, VkRenderPass renderPass,
+                                   VkPipeline pipeline,
                                    const LayoutInfo &layoutInfo)
     : gpu::GraphicsPipeline(createInfo), device(device), pipeline(pipeline),
-      renderPass(renderPass), layoutInfo(layoutInfo) {}
+      layoutInfo(layoutInfo) {}
 
 GraphicsPipeline::~GraphicsPipeline() {
   if (pipeline != VK_NULL_HANDLE) {
     vkDestroyPipeline(device.getVkDevice(), pipeline, nullptr);
-  }
-  if (renderPass != VK_NULL_HANDLE) {
-    vkDestroyRenderPass(device.getVkDevice(), renderPass, nullptr);
   }
   if (layoutInfo.pipelineLayout != VK_NULL_HANDLE) {
     vkDestroyPipelineLayout(device.getVkDevice(), layoutInfo.pipelineLayout,
@@ -234,7 +222,10 @@ RayTracingPipeline::~RayTracingPipeline() {
 }
 
 UInt32 RayTracingPipeline::getShaderGroupHandleSize() const {
-  return device.getRayTracingPipelineProperties().shaderGroupHandleSize;
+  // Sinen uses this size as both the record stride and the next region offset.
+  const auto &properties = device.getRayTracingPipelineProperties();
+  const auto alignment = properties.shaderGroupBaseAlignment;
+  return (properties.shaderGroupHandleSize + alignment - 1) & ~(alignment - 1);
 }
 
 bool RayTracingPipeline::getShaderGroupHandles(UInt32 firstGroup,
@@ -248,8 +239,20 @@ bool RayTracingPipeline::getShaderGroupHandles(UInt32 firstGroup,
   if (dstSize < expectedSize) {
     return false;
   }
-  return vkGetRayTracingShaderGroupHandlesKHR(device.getVkDevice(), pipeline,
-                                              firstGroup, groupCount, dstSize,
-                                              dst) == VK_SUCCESS;
+  const auto rawSize =
+      device.getRayTracingPipelineProperties().shaderGroupHandleSize;
+  const auto stride = getShaderGroupHandleSize();
+  if (vkGetRayTracingShaderGroupHandlesKHR(device.getVkDevice(), pipeline,
+                                           firstGroup, groupCount, dstSize,
+                                           dst) != VK_SUCCESS)
+    return false;
+  if (rawSize != stride) {
+    auto *bytes = static_cast<unsigned char *>(dst);
+    for (Size i = groupCount; i-- > 0;) {
+      std::memmove(bytes + stride * i, bytes + rawSize * i, rawSize);
+      std::memset(bytes + stride * i + rawSize, 0, stride - rawSize);
+    }
+  }
+  return true;
 }
 } // namespace sinen::gpu::vulkan

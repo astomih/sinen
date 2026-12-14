@@ -5,29 +5,34 @@
 #include <array>
 #include <initializer_list>
 #include <span>
+#include <vector>
 
 #include "vulkan_resources.hpp"
 
 namespace sinen::gpu::vulkan {
 class Device;
 
+void memoryBarrier(VkCommandBuffer cmd, VkPipelineStageFlags2 srcStage,
+                   VkAccessFlags2 srcAccess, VkPipelineStageFlags2 dstStage,
+                   VkAccessFlags2 dstAccess);
+
 class CommandBuffer : public gpu::CommandBuffer {
 public:
   CommandBuffer(const CreateInfo &createInfo, Device &device,
-                VkCommandBuffer commandBuffer, VkFence fence,
-                VkBuffer uniformBuffer, VmaAllocation uniformAllocation,
-                void *uniformMapped, VkDeviceSize uniformSize,
-                VkDeviceSize uniformAlignment);
+                VkCommandBuffer commandBuffer, VkSemaphore imageAvailable);
   ~CommandBuffer() override;
 
   VkCommandBuffer getNative() const { return commandBuffer; }
-  VkFence getFence() const { return fence; }
+  VkSemaphore acquireSemaphore() const { return imageAvailable; }
+  bool recycle();
+  void markSubmitted(uint64_t serial);
+  Ptr<gpu::Buffer> createTransientBuffer(const gpu::Buffer::CreateInfo &info,
+                                         const void *data) override;
   bool
   allocateDescriptorSets(std::span<const VkDescriptorSetLayout> layouts,
                          VkDescriptorSet *sets,
                          std::initializer_list<VkDescriptorPoolSize> required);
-  VkBuffer getUniformBuffer() const { return uniformBuffer; }
-  VmaAllocation getUniformAllocation() const { return uniformAllocation; }
+  VkBuffer getUniformBuffer();
   VkDeviceSize getUniformRange() const { return uniformRange; }
 
   void markUsesSwapchain(uint32_t imageIndex);
@@ -42,11 +47,8 @@ public:
   void keepAlive(Ptr<gpu::AccelerationStructure> resource);
   void keepAlive(Ptr<gpu::RayTracingPipeline> resource);
   void keepAlive(Ptr<gpu::TransferBuffer> resource);
-  void keepAliveRenderPassHandles(VkRenderPass renderPass,
-                                  VkFramebuffer framebuffer);
-
-  void ensureRecording();
-  void finishForSubmit();
+  bool ensureRecording();
+  bool finishForSubmit();
 
   void transitionTexture(Texture &texture, VkImageLayout newLayout);
 
@@ -81,18 +83,25 @@ private:
 
   Device &device;
   VkCommandBuffer commandBuffer = VK_NULL_HANDLE;
-  VkFence fence = VK_NULL_HANDLE;
+  VkSemaphore imageAvailable = VK_NULL_HANDLE;
+  size_t usedPools = 0;
   Array<VkDescriptorPool> descriptorPools;
   std::array<uint32_t, 4> remainingDescriptors{};
   uint32_t remainingDescriptorSets = 0;
   bool descriptorAllocationFailed = false;
 
-  VkBuffer uniformBuffer = VK_NULL_HANDLE;
-  VmaAllocation uniformAllocation = VK_NULL_HANDLE;
-  void *uniformMapped = nullptr;
-  VkDeviceSize uniformSize = 0;
-  VkDeviceSize uniformAlignment = 256;
-  VkDeviceSize uniformWriteOffset = 0;
+  struct Stream {
+    VkBuffer buffer = VK_NULL_HANDLE;
+    VmaAllocation allocation = VK_NULL_HANDLE;
+    void *mapped = nullptr;
+    VkDeviceSize capacity = 0;
+    VkDeviceSize used = 0;
+  };
+  bool allocateStream(Stream &stream, VkDeviceSize size,
+                      VkBufferUsageFlags usage);
+  Stream uniforms;
+  std::vector<Stream> geometry;
+  size_t geometryIndex = 0;
   VkDeviceSize uniformRange = 0;
 
   Array<uint32_t> vertexUniformSlotOffsets;
@@ -106,9 +115,6 @@ private:
   Array<Ptr<gpu::AccelerationStructure>> referencedAccelerationStructures;
   Array<Ptr<gpu::RayTracingPipeline>> referencedRayTracingPipelines;
   Array<Ptr<gpu::TransferBuffer>> referencedTransferBuffers;
-  Array<VkRenderPass> referencedRenderPasses;
-  Array<VkFramebuffer> referencedFramebuffers;
-
   bool recording = false;
   bool swapchainUsed = false;
   uint32_t swapchainImageIndex = 0;
@@ -143,7 +149,7 @@ public:
   RenderPass(Device &device, CommandBuffer &commandBuffer);
   ~RenderPass() override = default;
 
-  void begin(const Array<ColorTargetInfo> &infos,
+  bool begin(const Array<ColorTargetInfo> &infos,
              const DepthStencilTargetInfo &depthStencilInfo, float r, float g,
              float b, float a);
   void end();
@@ -186,8 +192,14 @@ private:
   VkDescriptorSet accelerationStructureSet = VK_NULL_HANDLE;
   UInt32 accelerationStructureStartSlot = 0;
   Array<Ptr<gpu::AccelerationStructure>> accelerationStructures;
-  VkRenderPass renderPass = VK_NULL_HANDLE;
-  VkFramebuffer framebuffer = VK_NULL_HANDLE;
+  std::vector<VkDescriptorImageInfo> samplers;
+  std::vector<VkDescriptorImageInfo> writtenSamplers;
+  std::vector<uint32_t> dynamicOffsets;
+  std::array<VkBuffer, 8> vertexBuffers{};
+  std::array<VkDeviceSize, 8> vertexOffsets{};
+  VkBuffer indexBuffer = VK_NULL_HANDLE;
+  VkDeviceSize indexOffset = 0;
+  VkIndexType indexType = VK_INDEX_TYPE_UINT32;
 };
 
 class ComputePass : public gpu::ComputePass {

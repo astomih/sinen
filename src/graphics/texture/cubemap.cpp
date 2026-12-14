@@ -616,7 +616,6 @@ static void writeTexture(Ptr<gpu::Texture> texture, const CubeFaces &faces) {
     commandBuffer->endCopyPass(copyPass);
     device->submitCommandBuffer(commandBuffer);
   }
-  device->waitForGpuIdle();
 }
 
 static void writeTexture(Ptr<gpu::Texture> texture,
@@ -661,7 +660,6 @@ static void writeTexture(Ptr<gpu::Texture> texture,
     commandBuffer->endCopyPass(copyPass);
     device->submitCommandBuffer(commandBuffer);
   }
-  device->waitForGpuIdle();
 }
 
 static void writeFloatTexture2D(Ptr<gpu::Texture> texture,
@@ -702,7 +700,6 @@ static void writeFloatTexture2D(Ptr<gpu::Texture> texture,
     commandBuffer->endCopyPass(copyPass);
     device->submitCommandBuffer(commandBuffer);
   }
-  device->waitForGpuIdle();
 }
 
 Ptr<gpu::Texture> createNativeCubemapTexture(const CubeFaces &faces,

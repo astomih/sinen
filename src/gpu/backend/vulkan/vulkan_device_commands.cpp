@@ -8,75 +8,86 @@
 #include "volk.hpp"
 
 namespace sinen::gpu::vulkan {
+bool Device::reclaim(uint64_t waitUntil) {
+  if (deviceLost || !timeline)
+    return false;
+  if (pending.empty())
+    return true;
+  uint64_t completed = 0;
+  VkResult result = vkGetSemaphoreCounterValue(device, timeline, &completed);
+  if (result == VK_SUCCESS && completed < waitUntil) {
+    VkSemaphoreWaitInfo wait{VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO};
+    wait.semaphoreCount = 1;
+    wait.pSemaphores = &timeline;
+    wait.pValues = &waitUntil;
+    result = vkWaitSemaphores(device, &wait, UINT64_MAX);
+    completed = waitUntil;
+  }
+  if (result != VK_SUCCESS) {
+    if (result == VK_ERROR_DEVICE_LOST)
+      markDeviceLost("Vulkan: timeline wait failed");
+    else
+      SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                   "Vulkan: timeline query/wait failed: %d", result);
+    return false;
+  }
+  while (!pending.empty() && pending.front().serial <= completed) {
+    auto commands = std::move(pending.front().commands);
+    pending.pop_front();
+    // Never restart a command buffer still referenced by a caller.
+    if (commands.use_count() == 1 && available.size() < 8 &&
+        commands->recycle())
+      available.push_back(std::move(commands));
+  }
+  return true;
+}
+
+void Device::beginFrame() { reclaim(frames[frameIndex]); }
+
+void Device::endFrame() {
+  frames[frameIndex] = submitted;
+  frameIndex = (frameIndex + 1) % frames.size();
+}
+
 Ptr<gpu::CommandBuffer>
 Device::acquireCommandBuffer(const CommandBuffer::CreateInfo &createInfo) {
-  if (deviceLost || device == VK_NULL_HANDLE || commandPool == VK_NULL_HANDLE ||
-      vmaAllocator == VK_NULL_HANDLE) {
-    SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                 "Vulkan: cannot acquire command buffer because device is "
-                 "unavailable");
+  if (deviceLost || !commandPool || !timeline)
     return nullptr;
+  // Bound staging memory even when a scene uploads many assets before its first
+  // frame.
+  if (pending.size() >= 32) {
+    if (!reclaim(pending.front().serial))
+      return nullptr;
+  } else if (available.empty() && !reclaim())
+    return nullptr;
+  for (auto it = available.rbegin(); it != available.rend(); ++it) {
+    if ((*it)->getCreateInfo().allocator != createInfo.allocator)
+      continue;
+    auto cb = std::move(*it);
+    available.erase(std::next(it).base());
+    return cb->ensureRecording() ? cb : nullptr;
   }
 
-  VkCommandBufferAllocateInfo allocInfo{};
-  allocInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
-  allocInfo.commandPool = commandPool;
-  allocInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-  allocInfo.commandBufferCount = 1;
-
+  VkCommandBufferAllocateInfo alloc{
+      VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+  alloc.commandPool = commandPool;
+  alloc.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+  alloc.commandBufferCount = 1;
   VkCommandBuffer cmd = VK_NULL_HANDLE;
-  if (vkAllocateCommandBuffers(device, &allocInfo, &cmd) != VK_SUCCESS) {
+  if (vkAllocateCommandBuffers(device, &alloc, &cmd) != VK_SUCCESS) {
     SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
                  "Vulkan: vkAllocateCommandBuffers failed");
     return nullptr;
   }
-
-  VkFenceCreateInfo fenceCI{};
-  fenceCI.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
-  VkFence fence = VK_NULL_HANDLE;
-  if (vkCreateFence(device, &fenceCI, nullptr, &fence) != VK_SUCCESS) {
+  VkSemaphoreCreateInfo info{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+  VkSemaphore acquire = VK_NULL_HANDLE;
+  if (vkCreateSemaphore(device, &info, nullptr, &acquire) != VK_SUCCESS) {
     vkFreeCommandBuffers(device, commandPool, 1, &cmd);
     return nullptr;
   }
-
-  VkDeviceSize alignment = 256;
-  {
-    VkPhysicalDeviceProperties props{};
-    vkGetPhysicalDeviceProperties(physicalDevice, &props);
-    alignment = props.limits.minUniformBufferOffsetAlignment;
-    if (alignment == 0) {
-      alignment = 256;
-    }
-  }
-
-  VkDeviceSize uniformSizeBytes = 4 * 1024 * 1024;
-  VkBufferCreateInfo bufferCI{};
-  bufferCI.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
-  bufferCI.size = uniformSizeBytes;
-  bufferCI.usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
-  bufferCI.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-
-  VmaAllocationCreateInfo allocCI{};
-  allocCI.usage = VMA_MEMORY_USAGE_AUTO;
-  allocCI.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT |
-                  VMA_ALLOCATION_CREATE_MAPPED_BIT;
-  VkBuffer uniformBuffer = VK_NULL_HANDLE;
-  VmaAllocation uniformAlloc = VK_NULL_HANDLE;
-  VmaAllocationInfo ainfo{};
-  if (vmaCreateBuffer(vmaAllocator, &bufferCI, &allocCI, &uniformBuffer,
-                      &uniformAlloc, &ainfo) != VK_SUCCESS) {
-    SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                 "Vulkan: vmaCreateBuffer (uniform) failed");
-    vkDestroyFence(device, fence, nullptr);
-    vkFreeCommandBuffers(device, commandPool, 1, &cmd);
-    return nullptr;
-  }
-
-  auto cb = makePtr<CommandBuffer>(
-      createInfo.allocator, createInfo, *this, cmd, fence, uniformBuffer,
-      uniformAlloc, ainfo.pMappedData, uniformSizeBytes, alignment);
-  cb->ensureRecording();
-  return cb;
+  auto cb = makePtr<CommandBuffer>(createInfo.allocator, createInfo, *this, cmd,
+                                   acquire);
+  return cb->ensureRecording() ? cb : nullptr;
 }
 
 Ptr<gpu::Texture>
@@ -106,11 +117,12 @@ Device::acquireSwapchainTexture(Ptr<gpu::CommandBuffer> commandBuffer) {
       }
     }
   }
+  auto cb = downCast<CommandBuffer>(commandBuffer);
+  const auto imageAvailableSemaphore = cb->acquireSemaphore();
   uint32_t imageIndex = 0;
-  VkResult res =
-      vkAcquireNextImageKHR(device, swapchain, UINT64_MAX,
-                            imageAvailableSemaphore, VK_NULL_HANDLE,
-                            &imageIndex);
+  VkResult res = vkAcquireNextImageKHR(device, swapchain, UINT64_MAX,
+                                       imageAvailableSemaphore, VK_NULL_HANDLE,
+                                       &imageIndex);
   if (res == VK_ERROR_DEVICE_LOST) {
     markDeviceLost("Vulkan: vkAcquireNextImageKHR failed");
     return nullptr;
@@ -133,7 +145,6 @@ Device::acquireSwapchainTexture(Ptr<gpu::CommandBuffer> commandBuffer) {
                  "Vulkan: vkAcquireNextImageKHR failed: %d", res);
     return nullptr;
   }
-  auto cb = downCast<CommandBuffer>(commandBuffer);
   cb->markUsesSwapchain(imageIndex);
   return swapchainTextures[imageIndex];
 }
@@ -143,76 +154,65 @@ void Device::submitCommandBuffer(Ptr<gpu::CommandBuffer> commandBuffer) {
     return;
   }
   auto cb = downCast<CommandBuffer>(commandBuffer);
-  cb->finishForSubmit();
+  if (!cb->finishForSubmit())
+    return;
+  VkCommandBufferSubmitInfo command{
+      VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO};
+  command.commandBuffer = cb->getNative();
+  VkSubmitInfo2 submit{VK_STRUCTURE_TYPE_SUBMIT_INFO_2};
+  submit.commandBufferInfoCount = 1;
+  submit.pCommandBufferInfos = &command;
 
-  VkSubmitInfo submitInfo{};
-  submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-  VkCommandBuffer cmd = cb->getNative();
-  submitInfo.commandBufferCount = 1;
-  submitInfo.pCommandBuffers = &cmd;
-  VkPipelineStageFlags waitStage =
-      VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+  VkSemaphoreSubmitInfo wait{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
+  VkSemaphoreSubmitInfo signals[2] = {
+      {VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO},
+      {VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO}};
+  signals[0].semaphore = timeline;
+  signals[0].stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+  signals[0].value = submitted + 1;
+  submit.signalSemaphoreInfoCount = 1;
+  submit.pSignalSemaphoreInfos = signals;
+  const auto index = cb->getSwapchainImageIndex();
   if (cb->usesSwapchain()) {
-    submitInfo.waitSemaphoreCount = 1;
-    submitInfo.pWaitSemaphores = &imageAvailableSemaphore;
-    submitInfo.pWaitDstStageMask = &waitStage;
-    submitInfo.signalSemaphoreCount = 1;
-    submitInfo.pSignalSemaphores = &renderFinishedSemaphore;
+    wait.semaphore = cb->acquireSemaphore();
+    wait.stageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT |
+                     VK_PIPELINE_STAGE_2_COPY_BIT;
+    submit.waitSemaphoreInfoCount = 1;
+    submit.pWaitSemaphoreInfos = &wait;
+    signals[1].semaphore = renderFinished[index];
+    signals[1].stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+    submit.signalSemaphoreInfoCount = 2;
   }
-
-  VkFence fence = cb->getFence();
-  vkResetFences(device, 1, &fence);
-  VkResult res = vkQueueSubmit(queue, 1, &submitInfo, fence);
-  if (res == VK_ERROR_DEVICE_LOST) {
-    markDeviceLost("Vulkan: vkQueueSubmit failed");
-    return;
-  }
-  if (res != VK_SUCCESS) {
+  VkResult result = vkQueueSubmit2(queue, 1, &submit, VK_NULL_HANDLE);
+  if (result != VK_SUCCESS) {
     SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                 "Vulkan: vkQueueSubmit failed: %d", res);
-    return;
-  }
-  res = vkWaitForFences(device, 1, &fence, VK_TRUE, UINT64_MAX);
-  if (res == VK_ERROR_DEVICE_LOST) {
-    markDeviceLost("Vulkan: vkWaitForFences failed during submit");
-    return;
-  }
-  if (res != VK_SUCCESS) {
-    SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                 "Vulkan: vkWaitForFences failed during submit: %d", res);
-    return;
-  }
-
-  if (cb->usesSwapchain()) {
-    VkPresentInfoKHR presentInfo{};
-    presentInfo.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
-    presentInfo.swapchainCount = 1;
-    presentInfo.pSwapchains = &swapchain;
-    presentInfo.waitSemaphoreCount = 1;
-    presentInfo.pWaitSemaphores = &renderFinishedSemaphore;
-    uint32_t index = cb->getSwapchainImageIndex();
-    presentInfo.pImageIndices = &index;
-    VkResult pres = vkQueuePresentKHR(queue, &presentInfo);
-    if (pres == VK_ERROR_DEVICE_LOST) {
-      markDeviceLost("Vulkan: vkQueuePresentKHR failed");
-      return;
-    }
-    if (pres == VK_ERROR_OUT_OF_DATE_KHR || pres == VK_SUBOPTIMAL_KHR) {
+                 "Vulkan: vkQueueSubmit2 failed: %d", result);
+    if (result == VK_ERROR_DEVICE_LOST)
+      markDeviceLost("Vulkan: vkQueueSubmit2 failed");
+    else if (cb->usesSwapchain())
       recreateSwapchain();
-    } else if (pres != VK_SUCCESS) {
-      SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                   "Vulkan: vkQueuePresentKHR failed: %d", pres);
-      return;
-    }
-    pres = vkQueueWaitIdle(queue);
-    if (pres == VK_ERROR_DEVICE_LOST) {
-      markDeviceLost("Vulkan: vkQueueWaitIdle failed after present");
-      return;
-    }
-    if (pres != VK_SUCCESS) {
-      SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                   "Vulkan: vkQueueWaitIdle failed after present: %d", pres);
-    }
+    return;
+  }
+  cb->markSubmitted(++submitted);
+  pending.push_back({submitted, cb});
+  if (!cb->usesSwapchain())
+    return;
+
+  VkPresentInfoKHR present{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
+  present.swapchainCount = 1;
+  present.pSwapchains = &swapchain;
+  present.waitSemaphoreCount = 1;
+  present.pWaitSemaphores = &renderFinished[index];
+  present.pImageIndices = &index;
+  result = vkQueuePresentKHR(queue, &present);
+  if (result == VK_ERROR_DEVICE_LOST)
+    markDeviceLost("Vulkan: vkQueuePresentKHR failed");
+  else if (result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_SUBOPTIMAL_KHR)
+    recreateSwapchain();
+  else if (result != VK_SUCCESS) {
+    SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                 "Vulkan: vkQueuePresentKHR failed: %d", result);
+    recreateSwapchain();
   }
 }
 } // namespace sinen::gpu::vulkan

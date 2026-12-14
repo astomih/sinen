@@ -17,6 +17,14 @@ std::string readSpirv(const char *path) {
 }
 } // namespace
 
+TEST(SpirvShader, KeepsOnlyConsumedVertexAttributes) {
+  const auto code = readSpirv("src/gpu/shader/default/shader.vert.spv");
+  std::string error;
+  const auto info = reflectSpirv(code, ShaderStage::Vertex, error);
+  ASSERT_TRUE(info) << error;
+  EXPECT_EQ(info->vertexInputMask, 0b1101u); // Position, UV and color.
+}
+
 TEST(SpirvShader, ReflectsBuiltinFragmentBindings) {
   const auto code = readSpirv("src/gpu/shader/default/renderer_pbr.frag.spv");
   std::string error;

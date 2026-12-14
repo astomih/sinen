@@ -1000,7 +1000,6 @@ static void writeTextureLevel(Ptr<gpu::Texture> texture, void *pPixels,
     commandBuffer->endCopyPass(copyPass);
     device->submitCommandBuffer(commandBuffer);
   }
-  device->waitForGpuIdle();
 }
 
 static void writeTexture(Ptr<gpu::Texture> texture, void *pPixels,

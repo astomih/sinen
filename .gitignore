@@ -389,6 +389,7 @@ build/android/app/src/main/jniLibs/arm64-v8a/*
 !build/android/app/src/main/jniLibs/arm64-v8a/.gitkeep
 !build/android/app/build/.gitkeep
 build/emscripten/*
+build/build/*
 
 *.exe
 

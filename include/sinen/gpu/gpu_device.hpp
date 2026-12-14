@@ -23,7 +23,7 @@ public:
    * @brief Claim the SDL_Window for the device
    * @param window SDL_Window pointer
    */
-  virtual void claimWindow(void *window) = 0;
+  virtual bool claimWindow(void *window) = 0;
   virtual Ptr<Buffer> createBuffer(const Buffer::CreateInfo &createInfo) = 0;
   virtual Ptr<Texture> createTexture(const Texture::CreateInfo &createInfo) = 0;
   virtual Ptr<Sampler> createSampler(const Sampler::CreateInfo &createInfo) = 0;

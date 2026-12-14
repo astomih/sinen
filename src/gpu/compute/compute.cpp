@@ -125,7 +125,6 @@ void Compute::dispatch(UInt32 groupCountX, UInt32 groupCountY,
   computePass->dispatchWorkgroups(groupCountX, groupCountY, groupCountZ);
   commandBuffer->endComputePass(computePass);
   device->submitCommandBuffer(commandBuffer);
-  device->waitForGpuIdle();
 
   currentUniformBindings.clear();
   currentStorageBufferBindings.clear();

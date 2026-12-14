@@ -8,10 +8,10 @@
 #include <cstring>
 
 namespace sinen::gpu::vulkan {
-void Device::createDefaultResources() {
+bool Device::createDefaultResources() {
   if (deviceLost || device == VK_NULL_HANDLE ||
       vmaAllocator == VK_NULL_HANDLE) {
-    return;
+    return false;
   }
   {
     gpu::Sampler::CreateInfo sCI{};
@@ -31,7 +31,7 @@ void Device::createDefaultResources() {
     if (!defaultSamplerObject) {
       SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
                    "Vulkan: failed to create default sampler");
-      return;
+      return false;
     }
     defaultSampler = downCast<Sampler>(defaultSamplerObject)->getNative();
   }
@@ -52,7 +52,7 @@ void Device::createDefaultResources() {
     if (!defaultTexture) {
       SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
                    "Vulkan: failed to create default texture");
-      return;
+      return false;
     }
     defaultTextureView = defaultTexture->getView();
 
@@ -65,9 +65,11 @@ void Device::createDefaultResources() {
     if (!staging) {
       SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
                    "Vulkan: failed to create default texture staging buffer");
-      return;
+      return false;
     }
     void *mapped = staging->map(false);
+    if (!mapped)
+      return false;
     std::memcpy(mapped, &pixel, sizeof(pixel));
     staging->unmap();
 
@@ -75,7 +77,7 @@ void Device::createDefaultResources() {
     cbCI.allocator = getCreateInfo().allocator;
     auto cb = acquireCommandBuffer(cbCI);
     if (!cb) {
-      return;
+      return false;
     }
     auto copyPass = cb->beginCopyPass();
     gpu::TextureRegion region{};
@@ -89,6 +91,7 @@ void Device::createDefaultResources() {
     copyPass->uploadTexture(src, region, false);
     cb->endCopyPass(copyPass);
     submitCommandBuffer(cb);
+    return submitted != 0;
   }
 }
 
@@ -108,7 +111,14 @@ Ptr<gpu::Buffer> Device::createBuffer(const Buffer::CreateInfo &createInfo) {
     usage |= VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT;
   if (createInfo.usage == gpu::BufferUsage::Storage)
     usage |= VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+  VkDeviceSize alignment = 1;
   if (rayTracingSupported) {
+    // ComputeBuffer is also the public backing store for shader tables and AS
+    // scratch.
+    if (createInfo.usage == gpu::BufferUsage::Storage) {
+      usage |= VK_BUFFER_USAGE_SHADER_BINDING_TABLE_BIT_KHR;
+      alignment = storageAlignment;
+    }
     usage |=
         VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT |
         VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR;
@@ -125,8 +135,9 @@ Ptr<gpu::Buffer> Device::createBuffer(const Buffer::CreateInfo &createInfo) {
 
   VkBuffer buffer = VK_NULL_HANDLE;
   VmaAllocation allocation = VK_NULL_HANDLE;
-  if (vmaCreateBuffer(vmaAllocator, &bufferCI, &allocCI, &buffer, &allocation,
-                      nullptr) != VK_SUCCESS) {
+  if (vmaCreateBufferWithAlignment(vmaAllocator, &bufferCI, &allocCI, alignment,
+                                   &buffer, &allocation,
+                                   nullptr) != VK_SUCCESS) {
     SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
                  "Vulkan: vmaCreateBuffer failed");
     return nullptr;
@@ -165,8 +176,11 @@ Device::createTransferBuffer(const TransferBuffer::CreateInfo &createInfo) {
 
   VmaAllocationCreateInfo allocCI{};
   allocCI.usage = VMA_MEMORY_USAGE_AUTO;
-  allocCI.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT |
-                  VMA_ALLOCATION_CREATE_MAPPED_BIT;
+  allocCI.flags =
+      (createInfo.usage == gpu::TransferBufferUsage::Download
+           ? VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT
+           : VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT) |
+      VMA_ALLOCATION_CREATE_MAPPED_BIT;
 
   VkBuffer buffer = VK_NULL_HANDLE;
   VmaAllocation allocation = VK_NULL_HANDLE;
@@ -178,7 +192,7 @@ Device::createTransferBuffer(const TransferBuffer::CreateInfo &createInfo) {
     return nullptr;
   }
   return makePtr<TransferBuffer>(createInfo.allocator, createInfo, *this,
-                                 buffer, allocation, nullptr);
+                                 buffer, allocation, info.pMappedData);
 }
 
 Ptr<gpu::Texture> Device::createTexture(const Texture::CreateInfo &createInfo) {
@@ -380,7 +394,9 @@ void Device::waitForGpuIdle() {
     return;
   }
   VkResult res = vkDeviceWaitIdle(device);
-  if (res == VK_ERROR_DEVICE_LOST) {
+  if (res == VK_SUCCESS) {
+    reclaim(submitted);
+  } else if (res == VK_ERROR_DEVICE_LOST) {
     markDeviceLost("Vulkan: vkDeviceWaitIdle failed");
   } else if (res != VK_SUCCESS) {
     SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,

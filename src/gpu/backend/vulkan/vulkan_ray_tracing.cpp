@@ -447,7 +447,7 @@ Ptr<gpu::RayTracingPipeline> Device::createRayTracingPipeline(
   pipelineCI.layout = pipelineLayout;
 
   VkPipeline pipeline = VK_NULL_HANDLE;
-  if (vkCreateRayTracingPipelinesKHR(device, VK_NULL_HANDLE, VK_NULL_HANDLE, 1,
+  if (vkCreateRayTracingPipelinesKHR(device, VK_NULL_HANDLE, pipelineCache, 1,
                                      &pipelineCI, nullptr,
                                      &pipeline) != VK_SUCCESS) {
     SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
@@ -513,19 +513,24 @@ void RayTracingPass::buildBottomLevelAccelerationStructure(
   buildInfo.scratchData.deviceAddress =
       scratch->getDeviceAddress() + scratchOffset;
 
+  for (const auto &geometry : geometries) {
+    commandBuffer.keepAlive(geometry.triangles.vertexBuffer);
+    commandBuffer.keepAlive(geometry.triangles.indexBuffer);
+    commandBuffer.keepAlive(geometry.aabbs.buffer);
+  }
+  commandBuffer.keepAlive(src);
   commandBuffer.keepAlive(dst);
   commandBuffer.keepAlive(scratchBuffer);
   vkCmdBuildAccelerationStructuresKHR(cmd, 1, &buildInfo, rangePtrs.data());
 
-  VkMemoryBarrier barrier{};
-  barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
-  barrier.srcAccessMask = VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR;
-  barrier.dstAccessMask = VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR |
-                          VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR;
-  vkCmdPipelineBarrier(cmd,
-                       VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
-                       VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
-                       0, 1, &barrier, 0, nullptr, 0, nullptr);
+  memoryBarrier(cmd, VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
+                VK_ACCESS_2_ACCELERATION_STRUCTURE_WRITE_BIT_KHR,
+                VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR |
+                    VK_PIPELINE_STAGE_2_RAY_TRACING_SHADER_BIT_KHR |
+                    VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT |
+                    VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+                VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR |
+                    VK_ACCESS_2_ACCELERATION_STRUCTURE_WRITE_BIT_KHR);
 }
 
 void RayTracingPass::buildTopLevelAccelerationStructure(
@@ -567,20 +572,20 @@ void RayTracingPass::buildTopLevelAccelerationStructure(
   buildInfo.scratchData.deviceAddress =
       scratch->getDeviceAddress() + scratchOffset;
 
+  commandBuffer.keepAlive(src);
   commandBuffer.keepAlive(dst);
   commandBuffer.keepAlive(instances.buffer);
   commandBuffer.keepAlive(scratchBuffer);
   vkCmdBuildAccelerationStructuresKHR(cmd, 1, &buildInfo, &rangePtr);
 
-  VkMemoryBarrier barrier{};
-  barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
-  barrier.srcAccessMask = VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR;
-  barrier.dstAccessMask = VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR |
-                          VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR;
-  vkCmdPipelineBarrier(cmd,
-                       VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
-                       VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
-                       0, 1, &barrier, 0, nullptr, 0, nullptr);
+  memoryBarrier(cmd, VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
+                VK_ACCESS_2_ACCELERATION_STRUCTURE_WRITE_BIT_KHR,
+                VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR |
+                    VK_PIPELINE_STAGE_2_RAY_TRACING_SHADER_BIT_KHR |
+                    VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT |
+                    VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+                VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR |
+                    VK_ACCESS_2_ACCELERATION_STRUCTURE_WRITE_BIT_KHR);
 }
 
 void RayTracingPass::bindRayTracingPipeline(
@@ -684,6 +689,8 @@ bool RayTracingPass::bindDescriptorSets() {
     uniformOffsets[i] = commandBuffer.getComputeUniformSlotOffset(i);
   }
   if (layoutInfo.uniformSetLayout != VK_NULL_HANDLE) {
+    if (!commandBuffer.getUniformBuffer())
+      return false;
     VkDescriptorSet set = VK_NULL_HANDLE;
     if (commandBuffer.allocateDescriptorSets(
             std::span(&layoutInfo.uniformSetLayout, 1), &set,
@@ -724,6 +731,10 @@ void RayTracingPass::dispatchRays(
                  "Vulkan: dispatchRays called without ray tracing pipeline");
     return;
   }
+  commandBuffer.keepAlive(rayGeneration.buffer);
+  commandBuffer.keepAlive(miss.buffer);
+  commandBuffer.keepAlive(hit.buffer);
+  commandBuffer.keepAlive(callable.buffer);
   VkStridedDeviceAddressRegionKHR raygenRegion{};
   raygenRegion.deviceAddress = regionAddress(rayGeneration);
   raygenRegion.size = rayGeneration.size;
